@@ -55,7 +55,7 @@ on:
         # body re-applies this lineup for non-dispatch runs (keep the two in sync).
         default: "claude-code codex gemini-cli openclaw zerostack opencode pi"
       include_per_task:
-        description: "Also build per-task benchmark images (terminal-bench, skills-bench, swe-bench)"
+        description: "Also build per-task benchmark images (terminal-bench, skills-bench, deepswe, swe-bench)"
         type: boolean
         default: true
       include_standalone:
@@ -244,7 +244,7 @@ jobs:
           pertask='[]'
           if [ "$INCLUDE_PER_TASK" = "true" ]; then
             acc='[]'
-            for B in terminal-bench skills-bench; do
+            for B in terminal-bench skills-bench deepswe; do
               bs="containers/benchmarks/$B/build.sh"; [ -f "$bs" ] || continue
               repo=$(grep -oE 'github\.com/[A-Za-z0-9_./-]+' "$bs" | head -1 | sed -E 's#github\.com/##; s#\.git$##')
               ref=$(grep -oE '[0-9a-f]{40}' "$bs" | head -1)

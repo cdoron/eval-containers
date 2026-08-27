@@ -62,7 +62,7 @@ export OPENAI_API_KEY="${OPENAI_API_KEY:-sk-proxy}"
 export ANTHROPIC_API_KEY="${ANTHROPIC_API_KEY:-sk-proxy}"
 export OPENCODE_DISABLE_AUTOUPDATE=1
 export OPENCODE_DISABLE_MODELS_FETCH=1
-exec opencode run ${run_log_flags} --model "eval-containers/${EVAL_MODEL:-default}" "$TASK"
+exec opencode run ${run_log_flags} --model "eval-containers/${EVAL_MODEL:-default}" -- "$TASK"
 E
 
 ENTRYPOINT ["/run.sh"]
