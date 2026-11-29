@@ -41,6 +41,7 @@ in the chart. Per-run axes arrive via `--set` (or the CLI). See
 | `runnerArgs` | `/entrypoint.sh; rc=$?; /usr/local/bin/reap-sidecars; exit $rc` |
 | `resources.requests` | `{ cpu: 500m, memory: 512Mi }` |
 | `resources.limits` | `{ cpu: 2, memory: 2Gi }` |
+| `tmpVolume` | `memory` (a 1Gi in-memory `/tmp`); `disk` puts `/tmp` on a disk-backed `emptyDir` bounded by the runner's `ephemeral-storage` limit, where going over evicts the pod rather than failing with ENOSPC. Set by a preset, and a preset's value wins over `--set`. |
 | `outputVolume` | `{}` (→ ephemeral `emptyDir`); set a source to persist `/output`, e.g. `--set outputVolume.hostPath.path=/eval-output` or a `persistentVolumeClaim` |
 
 ## Platform composition — *layer via `--overlay` (extra `-f`)*

@@ -201,7 +201,13 @@ spec:
       volumes:
         - name: output
           {{- $v.outputVolume | default (dict "emptyDir" dict) | toYaml | nindent 10 }}
+        {{- if eq $v.tmpVolume "disk" }}
+        - { name: tmp,    emptyDir: {} }
+        {{- else if eq $v.tmpVolume "memory" }}
         - { name: tmp,    emptyDir: { medium: Memory, sizeLimit: 1Gi } }
+        {{- else }}
+        {{- fail (printf "tmpVolume must be memory or disk, got %q" $v.tmpVolume) }}
+        {{- end }}
         - { name: logs,   emptyDir: { medium: Memory, sizeLimit: 100Mi } }
         {{- if $v.verifier.enabled }}
         # Disk-backed, not Memory: artifacts tarred through here (test fixtures,

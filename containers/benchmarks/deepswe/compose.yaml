@@ -3,9 +3,12 @@ include:
 
 services:
   runner:
+    # runner-base, not runner: no 1G in-memory /tmp tmpfs, so /tmp stays on the
+    # container's disk, matching the chart preset's `tmpVolume: disk` (#821). A
+    # cold Go build of a large repo (helm, kgateway) outgrows the 1G /tmp.
     extends:
       file: ../../compose/runner.yaml
-      service: runner
+      service: runner-base
     depends_on:
       otelcol:
         condition: service_healthy
@@ -30,3 +33,6 @@ services:
         limits:
           cpus: "2"
           memory: 12G
+    # runner-base carries no tmpfs; /logs only, so /tmp is on disk (see above).
+    tmpfs:
+      - /logs:size=100M
