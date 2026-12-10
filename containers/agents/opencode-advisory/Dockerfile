@@ -135,6 +135,32 @@ if [ -n "$model_context_limit" ] || [ -n "$model_output_limit" ]; then
   fi
   model_limits=',"limit":{"context":'"$model_context_limit"',"output":'"$model_output_limit"'}'
 fi
+# Static OpenAI `user` field -- INERT on the currently-pinned opencode-ai@1.4.3,
+# kept only as a forward-compatible no-op pending a version bump. Investigated
+# 2026-11-28, confirmed end-to-end (verbose run.sh dump + live Prometheus
+# end_user label) that this version never actually forwards it:
+#   - provider-level "body" (https://opencode.ai/config.json's
+#     Config.ProviderEncoded.body): unrecognized by 1.4.3 --
+#     `opencode debug config` hard-rejects it ("Unrecognized key: body
+#     provider.eval-containers").
+#   - "user" stuffed into the existing "options" object (this approach):
+#     1.4.3's config schema tolerates the extra key (no validation error),
+#     but @ai-sdk/openai-compatible's own OpenAICompatibleProviderSettings
+#     interface (packages/openai-compatible/src/openai-compatible-provider.ts
+#     in vercel/ai) only reads `headers`/`queryParams`/`baseURL`/`apiKey` --
+#     anything else, including `user`, is silently dropped before the
+#     request is built. Confirmed opencode.json renders the key correctly
+#     (verified live); Prometheus's end_user label stayed unpopulated anyway.
+#   Real fix requires bumping opencode-ai past the "user"/"body" rewrite in
+#   packages/core/src/v1/config/provider-options.ts (anomalyco/opencode) --
+#   pinned 1.4.3 predates it by many minor versions (current latest: 1.19.6).
+#   That dedicated `COMPATIBLE_KEYS` set already includes "user", so this
+#   exact placement (inside "options") should start working once bumped --
+#   not re-plumbed speculatively; left as-is deliberately.
+provider_options_extra=""
+if [ -n "${EVAL_MODEL_USER:-}" ]; then
+  provider_options_extra=',"user":"'"$EVAL_MODEL_USER"'"'
+fi
 case "$advisor_invocation_policy" in
   self-initiated) ;;
   random|openjev|fixed|sii-decision)
@@ -172,7 +198,7 @@ case "$advisor_invocation_policy" in
     ;;
 esac
 cat > "$HOME/.config/opencode/opencode.json" <<CONF
-{"\$schema":"https://opencode.ai/config.json","model":"eval-containers/${EVAL_MODEL:-default}","small_model":"eval-containers/${EVAL_MODEL:-default}","disabled_providers":["anthropic","openai"],"provider":{"eval-containers":{"npm":"@ai-sdk/openai-compatible","name":"Eval Containers LiteLLM Proxy","options":{"baseURL":"${opencode_base_url}","apiKey":"${OPENAI_API_KEY:-sk-proxy}"},"models":{"${EVAL_MODEL:-default}":{"name":"Eval Containers Proxy Model"${model_limits}}}}},"permission":{"edit":"allow","bash":"allow","webfetch":"allow","external_directory":"allow"},"autoshare":false${agent_config}${instructions}${plugins}}
+{"\$schema":"https://opencode.ai/config.json","model":"eval-containers/${EVAL_MODEL:-default}","small_model":"eval-containers/${EVAL_MODEL:-default}","disabled_providers":["anthropic","openai"],"provider":{"eval-containers":{"npm":"@ai-sdk/openai-compatible","name":"Eval Containers LiteLLM Proxy","options":{"baseURL":"${opencode_base_url}","apiKey":"${OPENAI_API_KEY:-sk-proxy}"${provider_options_extra}},"models":{"${EVAL_MODEL:-default}":{"name":"Eval Containers Proxy Model"${model_limits}}}}},"permission":{"edit":"allow","bash":"allow","webfetch":"allow","external_directory":"allow"},"autoshare":false${agent_config}${instructions}${plugins}}
 CONF
 
 if [ -n "$base_system_prompt" ]; then

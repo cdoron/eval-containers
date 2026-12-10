@@ -27,6 +27,19 @@
 #                     small multiple of this value, still far below an
 #                     unbounded hang) and the caller (e.g. opencode) sees a 408
 #                     it can treat as a normal request failure.
+#   EVAL_MODEL_USER   OPTIONAL end-user id for cost/usage attribution,
+#                     delivered via the `x-litellm-end-user-id` HTTP header
+#                     (one of litellm's STANDARD_CUSTOMER_ID_HEADERS --
+#                     checked unconditionally by every litellm proxy, no
+#                     general_settings config needed on the upstream side).
+#                     NOT litellm_params.user: that field does not exist in
+#                     litellm's GenericLiteLLMParams schema and is silently
+#                     ignored. The header is read during request auth,
+#                     before request-body parsing, so it works regardless
+#                     of whether the client (e.g. opencode) ever sends its
+#                     own OpenAI "user" field. Without this, the upstream
+#                     gateway's per-user cost/usage attribution is
+#                     unpopulated for every call this gateway forwards.
 #   PORT, HOST        external bind address (default 4000, 127.0.0.1).
 #                     Caddy listens here; litellm is internal.
 #
@@ -57,7 +70,11 @@ if [ -f "$TEMPLATE" ]; then
   if [ -n "${EVAL_MODEL_BASE:-}" ]; then
     _model_capability_params=', "base_model": "'"$EVAL_MODEL_BASE"'"'
   fi
-  _model_auth_header_params=
+  # Both the provider auth header and the end-user-id header land in the
+  # same litellm_params.extra_headers object -- build it as one JSON
+  # fragment so two independent features never emit duplicate
+  # "extra_headers" keys into the same litellm_params block.
+  _extra_headers_entries=
   if [ -n "${EVAL_MODEL_API_KEY_HEADER:-}" ]; then
     case "$EVAL_MODEL_API_KEY_HEADER" in
       *[!A-Za-z0-9_.-]*)
@@ -71,7 +88,17 @@ if [ -f "$TEMPLATE" ]; then
         exit 2
         ;;
     esac
-    _model_auth_header_params=', "extra_headers": {"'"$EVAL_MODEL_API_KEY_HEADER"'": "os.environ/'"$EVAL_MODEL_API_KEY_ENV"'"}'
+    _extra_headers_entries='"'"$EVAL_MODEL_API_KEY_HEADER"'": "os.environ/'"$EVAL_MODEL_API_KEY_ENV"'"'
+  fi
+  if [ -n "${EVAL_MODEL_USER:-}" ]; then
+    if [ -n "$_extra_headers_entries" ]; then
+      _extra_headers_entries="$_extra_headers_entries"', '
+    fi
+    _extra_headers_entries="$_extra_headers_entries"'"x-litellm-end-user-id": "'"$EVAL_MODEL_USER"'"'
+  fi
+  _model_auth_header_params=
+  if [ -n "$_extra_headers_entries" ]; then
+    _model_auth_header_params=', "extra_headers": {'"$_extra_headers_entries"'}'
   fi
   _model_timeout_params=
   if [ -n "${EVAL_MODEL_REQUEST_TIMEOUT_SECONDS:-}" ]; then

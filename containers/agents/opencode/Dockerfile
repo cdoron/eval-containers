@@ -22,8 +22,21 @@ RUN cat > /run.sh <<'E' && chmod +x /run.sh
 #!/bin/bash
 set -euo pipefail
 mkdir -p "$HOME/.config/opencode"
+# Static OpenAI `user` field -- INERT on the currently-pinned opencode-ai@1.4.3,
+# kept only as a forward-compatible no-op pending a version bump. See the
+# matching comment in ../opencode-advisory/Dockerfile for the full
+# investigation (confirmed end-to-end via live Prometheus end_user label
+# that this version never forwards it, regardless of placement) and why this
+# exact placement should start working once opencode-ai is bumped past the
+# "user" rewrite in packages/core/src/v1/config/provider-options.ts
+# (anomalyco/opencode) -- not re-plumbed speculatively; left as-is
+# deliberately.
+provider_options_extra=""
+if [ -n "${EVAL_MODEL_USER:-}" ]; then
+  provider_options_extra=',"user":"'"$EVAL_MODEL_USER"'"'
+fi
 cat > "$HOME/.config/opencode/opencode.json" <<CONF
-{"\$schema":"https://opencode.ai/config.json","model":"eval-containers/${EVAL_MODEL:-default}","small_model":"eval-containers/${EVAL_MODEL:-default}","disabled_providers":["anthropic","openai"],"provider":{"eval-containers":{"npm":"@ai-sdk/openai-compatible","name":"Eval Containers LiteLLM Proxy","options":{"baseURL":"${OPENAI_BASE_URL:-http://model:4000/v1}","apiKey":"${OPENAI_API_KEY:-sk-proxy}"},"models":{"${EVAL_MODEL:-default}":{"name":"Eval Containers Proxy Model"}}}},"permission":{"edit":"allow","bash":"allow","webfetch":"allow","external_directory":"allow"},"autoshare":false}
+{"\$schema":"https://opencode.ai/config.json","model":"eval-containers/${EVAL_MODEL:-default}","small_model":"eval-containers/${EVAL_MODEL:-default}","disabled_providers":["anthropic","openai"],"provider":{"eval-containers":{"npm":"@ai-sdk/openai-compatible","name":"Eval Containers LiteLLM Proxy","options":{"baseURL":"${OPENAI_BASE_URL:-http://model:4000/v1}","apiKey":"${OPENAI_API_KEY:-sk-proxy}"${provider_options_extra}},"models":{"${EVAL_MODEL:-default}":{"name":"Eval Containers Proxy Model"}}}},"permission":{"edit":"allow","bash":"allow","webfetch":"allow","external_directory":"allow"},"autoshare":false}
 CONF
 export OPENAI_API_KEY="${OPENAI_API_KEY:-sk-proxy}"
 export ANTHROPIC_API_KEY="${ANTHROPIC_API_KEY:-sk-proxy}"

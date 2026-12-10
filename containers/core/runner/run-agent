@@ -72,6 +72,13 @@ if [ "${EVAL_AGENT:-}" = "opencode-advisory" ]; then
     "EVAL_ADVISOR_FIXED_INTERVAL=${EVAL_ADVISOR_FIXED_INTERVAL:-}"
     "EVAL_EXECUTOR_MAX_TURNS=${EVAL_EXECUTOR_MAX_TURNS:-0}"
     "ADVISORY_EXPERIMENT_ID=${ADVISORY_EXPERIMENT_ID:-}"
+    # Static OpenAI `user` field opencode-advisory's own run.sh stamps into
+    # its provider config's "body" passthrough -- without this, /run.sh
+    # never sees the container's own EVAL_MODEL_USER (env -i above scrubs
+    # everything not explicitly listed here), so the var silently has no
+    # effect even when correctly set on the container. Not inherently
+    # advisor-specific, but this is opencode-advisory's allow-list.
+    "EVAL_MODEL_USER=${EVAL_MODEL_USER:-}"
   )
 fi
 
@@ -86,6 +93,7 @@ opencode_env=()
 if [ "${EVAL_AGENT:-}" = "opencode" ]; then
   opencode_env=(
     "OPENCODE_CONFIG_CONTENT=${OPENCODE_CONFIG_CONTENT:-}"
+    "EVAL_MODEL_USER=${EVAL_MODEL_USER:-}"
   )
 fi
 
