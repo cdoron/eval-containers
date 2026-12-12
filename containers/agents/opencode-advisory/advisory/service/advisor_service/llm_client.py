@@ -59,6 +59,13 @@ async def chat_completions(
         "Authorization": f"Bearer {api_key}",
         "Content-Type": "application/json",
     }
+    # Stamp a static OpenAI `user` field when the caller hasn't already set
+    # one. advisor_runner.py never sets "user" itself, so without this the
+    # advisor's own calls leave the upstream gateway's per-user cost/usage
+    # attribution unpopulated.
+    eval_advisor_user = os.environ.get("EVAL_ADVISOR_USER", "")
+    if eval_advisor_user and "user" not in payload:
+        payload = {**payload, "user": eval_advisor_user}
     retries = _transient_retries()
     retry_delay = _retry_delay_seconds()
     async with httpx.AsyncClient(timeout=_TIMEOUT) as client:

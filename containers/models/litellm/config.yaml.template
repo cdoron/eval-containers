@@ -17,5 +17,14 @@ litellm_settings:
   # considers unsupported; tools themselves remain in the forwarded request.
   drop_params: true
   # otel -> gen_ai.* OTLP spans for the otelcol sidecar; eval_logger ->
-  # /output/trajectory.jsonl + result.json for models/replay. Fires on every request.
+  # /output/trajectory.jsonl + result.json for models/replay. Fires on
+  # every request.
+  #
+  # End-user attribution (EVAL_MODEL_USER) does NOT need a callback here --
+  # a custom litellm_settings.callbacks CustomLogger's async_pre_call_hook
+  # was tried and confirmed (2026-11-28, live) never invoked by this proxy
+  # build. The working mechanism is the `start` script's
+  # litellm_params.extra_headers "x-litellm-end-user-id" header (one of
+  # litellm's STANDARD_CUSTOMER_ID_HEADERS, checked during request auth
+  # with zero config needed here).
   callbacks: ["otel", "eval_logger.eval_logger_instance"]
