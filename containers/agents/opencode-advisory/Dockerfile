@@ -159,6 +159,12 @@ fi
 #   not re-plumbed speculatively; left as-is deliberately.
 provider_options_extra=""
 if [ -n "${EVAL_MODEL_USER:-}" ]; then
+  case "$EVAL_MODEL_USER" in
+    *[!A-Za-z0-9_.-]*)
+      echo "EVAL_MODEL_USER contains invalid characters" >&2
+      exit 2
+      ;;
+  esac
   provider_options_extra=',"user":"'"$EVAL_MODEL_USER"'"'
 fi
 case "$advisor_invocation_policy" in

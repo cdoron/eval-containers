@@ -33,6 +33,12 @@ mkdir -p "$HOME/.config/opencode"
 # deliberately.
 provider_options_extra=""
 if [ -n "${EVAL_MODEL_USER:-}" ]; then
+  case "$EVAL_MODEL_USER" in
+    *[!A-Za-z0-9_.-]*)
+      echo "EVAL_MODEL_USER contains invalid characters" >&2
+      exit 2
+      ;;
+  esac
   provider_options_extra=',"user":"'"$EVAL_MODEL_USER"'"'
 fi
 cat > "$HOME/.config/opencode/opencode.json" <<CONF

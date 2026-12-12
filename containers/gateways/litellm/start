@@ -91,6 +91,12 @@ if [ -f "$TEMPLATE" ]; then
     _extra_headers_entries='"'"$EVAL_MODEL_API_KEY_HEADER"'": "os.environ/'"$EVAL_MODEL_API_KEY_ENV"'"'
   fi
   if [ -n "${EVAL_MODEL_USER:-}" ]; then
+    case "$EVAL_MODEL_USER" in
+      *[!A-Za-z0-9_.-]*)
+        echo "EVAL_MODEL_USER contains invalid characters" >&2
+        exit 2
+        ;;
+    esac
     if [ -n "$_extra_headers_entries" ]; then
       _extra_headers_entries="$_extra_headers_entries"', '
     fi
