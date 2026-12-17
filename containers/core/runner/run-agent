@@ -138,6 +138,12 @@ HZ="$(getconf CLK_TCK 2>/dev/null || echo 100)"
 # (from the `timeout -k 30` below); 99 = killed early by the watchdog above.
 rc=0
 if [ -n "$AGENT_WATCHDOG_PROCESS_NAME" ] && [ "$AGENT_WATCHDOG_IDLE_SECONDS" -gt 0 ]; then
+  # Retries of the same task/index can reuse this exact /output path (e.g.
+  # AppWorld's Indexed Job mounts the same PVC subpath for every attempt of a
+  # given completion index) -- without this, a marker left by an earlier
+  # watchdog-killed attempt would make this attempt's exit code read 99 even
+  # if it completes cleanly.
+  rm -f /output/agent/.watchdog-killed
   setsid timeout -k 30 "${TIMEOUT:-300}" gosu agent env -i \
     PATH=/usr/local/bin:/usr/local/sbin:/usr/sbin:/usr/bin:/sbin:/bin \
     HOME=/home/agent USER=agent LANG=C.UTF-8 \
