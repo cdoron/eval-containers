@@ -1,0 +1,32 @@
+# Terminal-Bench 4.1 (Harbor) — per-task resources come from upstream's
+# tasks/<task>/task.toml [environment] block at v4.1.0 (build.sh's REF), taken
+# as the MAXIMUM over the 41 published tasks (excluded.txt drops 25: 3 GPU,
+# 11 multi-service, 5 failed to build, 6 gold scored 0): one chart value
+# serves every task, and an OOM kill during the agent phase grades as reward
+# 0, indistinguishable from a wrong answer.
+#
+# ephemeral-storage bounds the writable layer (the verifier container's too,
+# since job.yaml defaults its resources to this same block).
+#
+# No `timeout` override here: the launcher's own default applies. Upstream
+# sets 28800s (8h) on every v4.1.0 task; whether that much is needed here is
+# unmeasured.
+#
+# The pod deadline (timeout + deadlineGrace) counts from pod start, so it also
+# has to cover pulling the task's images (runner + verifier, each ~3-4GB) and
+# grading, not only the agent's own budget — hence the much larger grace than
+# the chart default (600s).
+deadlineGrace: 10800
+# The verifier runs as its own container beside the runner — see `verifier`
+# in values.yaml and eval.verifierImage in _helpers.tpl.
+verifier:
+  enabled: true
+resources:
+  requests:
+    cpu: 300m
+    memory: 512Mi
+    ephemeral-storage: 2Gi
+  limits:
+    cpu: '8'
+    memory: 16Gi
+    ephemeral-storage: 50Gi

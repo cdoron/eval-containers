@@ -113,3 +113,13 @@ extraManifests: []          # extra Deployments/Services (full manifests)
 # so `helm template --set task=<id>` alone selects them (benchmarks/RULES.md 24h).
 # Empty for benchmarks without a catalog/map.
 sidecars: {}
+# Separate-verifier container (Harbor `environment_mode = "separate"`, e.g.
+# terminal-bench-4.1): its own sidecar, built from the task's own verifier
+# image, sharing a `verifier-io` volume with the runner instead of grading
+# in-container. A benchmark's preset sets `enabled: true` when its build.sh
+# produces that image (flagged by a `Dockerfile.verifier` in the benchmark's
+# own directory — see containers/benchmarks/terminal-bench-4.1/build.sh).
+verifier:
+  enabled: false
+  resources: {}      # empty -> defaults to `resources` above
+  imageRef: ""

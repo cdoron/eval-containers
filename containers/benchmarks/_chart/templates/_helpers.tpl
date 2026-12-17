@@ -58,6 +58,15 @@ kueue.x-k8s.io/queue-name: {{ . | quote }}
 {{- if .runnerImageRef }}{{ .runnerImageRef }}{{ else if .flatImages }}{{ .registry }}/{{ include "eval.flat" $ba }}{{ .imageSuffix }}:{{ .runnerTag }}{{ else }}{{ .registry }}/evals/{{ $ba }}:{{ .runnerTag }}{{ end -}}
 {{- end -}}
 
+{{/* eval.verifierImage — the separate-verifier container's image (values
+     `verifier`), named like the runner image with the agent swapped for
+     `verifier`: the verifier does not depend on the agent, so one image
+     serves every agent run against this task. */}}
+{{- define "eval.verifierImage" -}}
+{{- $ba := ternary (printf "%s-%s--verifier" .benchmark .task) (printf "%s--verifier" .benchmark) (.perTask | default false) -}}
+{{- if .verifier.imageRef }}{{ .verifier.imageRef }}{{ else if .flatImages }}{{ .registry }}/{{ include "eval.flat" $ba }}{{ .imageSuffix }}:{{ .runnerTag }}{{ else }}{{ .registry }}/evals/{{ $ba }}:{{ .runnerTag }}{{ end -}}
+{{- end -}}
+
 {{/* The /output mount. In Indexed mode each example gets its own per-index dir
      via subPathExpr + the k8s-injected $(JOB_COMPLETION_INDEX); otherwise a fixed
      subPath (or the volume root). Called with the merged values ($v). */}}
