@@ -97,18 +97,116 @@ if [ "${EVAL_AGENT:-}" = "opencode" ]; then
   )
 fi
 
-# Not exec'd: record the exit status for write-result (rule 16). 124 = timeout.
+# Optional watchdog: some agent/model combinations have been observed to wedge
+# mid-task — the agent's own process stays alive and CPU-pegged (confirmed via
+# /proc's R state + empty wchan, ruling out a blocked/sleeping wait) but stops
+# producing any output, and only $TIMEOUT's own `timeout -k 30` eventually ends
+# it — burning the full wall-clock budget for a task that was never going to
+# finish. This lets the orchestrator end such a task early instead.
+#
+# Off by default (both vars below must be set to enable it), so it changes
+# nothing for any agent/experiment that doesn't opt in.
+#
+# AGENT_WATCHDOG_PROCESS_NAME is a space-separated list of exact `comm`
+# names of the long-lived worker process(es) that do the agent's actual work
+# (e.g. opencode's `.opencode` binary) — deliberately NOT a sum over the
+# whole process tree, which would also include legitimate tool subprocesses
+# (a slow `pytest` run, etc.) the agent is patiently blocked on; gating on
+# only the named processes' own CPU time is what tells a genuinely wedged
+# agent apart from one correctly waiting on a child.
+#
+# Some benchmarks run the agent's tool calls through a second persistent
+# process rather than inside the agent's own one (AppWorld: opencode's HTTP
+# tool calls are executed by bridge.py, a root-owned sidecar process that
+# shares the container's CPU/output budget — see containers/benchmarks/
+# appworld/bridge.py and Dockerfile). A wedge inside that process leaves the
+# agent's own process idle (correctly blocked on the HTTP response), so
+# watching only the agent's name never crosses AGENT_WATCHDOG_CPU_PCT and the
+# watchdog never fires (confirmed: zero fires across two full 150-task
+# AppWorld baselines despite dozens of real hangs, all caught only by manual
+# `oc adm top pod` monitoring). Listing every persistent process that can
+# wedge (e.g. ".opencode python" for AppWorld) and summing their CPU ticks
+# fixes this without losing the original tool-subprocess exclusion, since
+# none of the named processes are themselves a transient tool call.
+AGENT_WATCHDOG_PROCESS_NAME="${AGENT_WATCHDOG_PROCESS_NAME:-}"
+AGENT_WATCHDOG_IDLE_SECONDS="${AGENT_WATCHDOG_IDLE_SECONDS:-0}"
+AGENT_WATCHDOG_POLL_SECONDS="${AGENT_WATCHDOG_POLL_SECONDS:-30}"
+AGENT_WATCHDOG_CPU_PCT="${AGENT_WATCHDOG_CPU_PCT:-50}"
+HZ="$(getconf CLK_TCK 2>/dev/null || echo 100)"
+
+# Not exec'd: record the exit status for write-result (rule 16). 124 = timeout
+# (from the `timeout -k 30` below); 99 = killed early by the watchdog above.
 rc=0
-timeout -k 30 "${TIMEOUT:-300}" gosu agent env -i \
-  PATH=/usr/local/bin:/usr/local/sbin:/usr/sbin:/usr/bin:/sbin:/bin \
-  HOME=/home/agent USER=agent LANG=C.UTF-8 \
-  TASK="${TASK:-}" MODEL="${MODEL:-}" TIMEOUT="${TIMEOUT:-300}" \
-  EVAL_AGENT_REASONING_EFFORT="${EVAL_AGENT_REASONING_EFFORT:-}" \
-  OPENAI_BASE_URL="${OPENAI_BASE_URL:-}" OPENAI_API_KEY=sk-proxy \
-  ANTHROPIC_BASE_URL="${ANTHROPIC_BASE_URL:-}" ANTHROPIC_API_KEY=sk-proxy \
-  GOOGLE_GEMINI_BASE_URL="${GOOGLE_GEMINI_BASE_URL:-}" GEMINI_API_KEY=sk-proxy \
-  "${advisor_env[@]}" \
-  "${opencode_env[@]}" \
-  /run.sh > /output/agent/stdout.log 2> /output/agent/stderr.log || rc=$?
+if [ -n "$AGENT_WATCHDOG_PROCESS_NAME" ] && [ "$AGENT_WATCHDOG_IDLE_SECONDS" -gt 0 ]; then
+  setsid timeout -k 30 "${TIMEOUT:-300}" gosu agent env -i \
+    PATH=/usr/local/bin:/usr/local/sbin:/usr/sbin:/usr/bin:/sbin:/bin \
+    HOME=/home/agent USER=agent LANG=C.UTF-8 \
+    TASK="${TASK:-}" MODEL="${MODEL:-}" TIMEOUT="${TIMEOUT:-300}" \
+    EVAL_AGENT_REASONING_EFFORT="${EVAL_AGENT_REASONING_EFFORT:-}" \
+    OPENAI_BASE_URL="${OPENAI_BASE_URL:-}" OPENAI_API_KEY=sk-proxy \
+    ANTHROPIC_BASE_URL="${ANTHROPIC_BASE_URL:-}" ANTHROPIC_API_KEY=sk-proxy \
+    GOOGLE_GEMINI_BASE_URL="${GOOGLE_GEMINI_BASE_URL:-}" GEMINI_API_KEY=sk-proxy \
+    "${advisor_env[@]}" \
+    "${opencode_env[@]}" \
+    /run.sh > /output/agent/stdout.log 2> /output/agent/stderr.log &
+  agent_pid=$!
+  agent_pgid=$agent_pid   # setsid makes the backgrounded command its own session/group leader.
+
+  prev_bytes=-1 prev_ticks=-1 idle_elapsed=0
+  while kill -0 "$agent_pid" 2>/dev/null; do
+    sleep "$AGENT_WATCHDOG_POLL_SECONDS"
+    kill -0 "$agent_pid" 2>/dev/null || break
+
+    bytes=$(cat /output/agent/stdout.log /output/agent/stderr.log /output/trajectory.jsonl 2>/dev/null | wc -c)
+    target_pids=$(ps -eo pid,comm 2>/dev/null | awk -v names="$AGENT_WATCHDOG_PROCESS_NAME" '
+      BEGIN { n = split(names, want, " ") }
+      { for (i = 1; i <= n; i++) if ($2 == want[i]) { print $1; next } }
+    ')
+    ticks=0
+    for target_pid in $target_pids; do
+      t=$(awk '{print $14+$15}' "/proc/$target_pid/stat" 2>/dev/null) || t=0
+      ticks=$((ticks + ${t:-0}))
+    done
+
+    if [ "$bytes" = "$prev_bytes" ] && [ -n "$target_pids" ] && [ "$prev_ticks" != "-1" ]; then
+      delta_ticks=$((ticks - prev_ticks))
+      cpu_pct=$((delta_ticks * 100 / (HZ * AGENT_WATCHDOG_POLL_SECONDS)))
+      if [ "$cpu_pct" -ge "$AGENT_WATCHDOG_CPU_PCT" ]; then
+        idle_elapsed=$((idle_elapsed + AGENT_WATCHDOG_POLL_SECONDS))
+      else
+        idle_elapsed=0
+      fi
+    else
+      idle_elapsed=0
+    fi
+    prev_bytes="$bytes" prev_ticks="$ticks"
+
+    if [ "$idle_elapsed" -ge "$AGENT_WATCHDOG_IDLE_SECONDS" ]; then
+      {
+        echo "watchdog: no output growth + {${AGENT_WATCHDOG_PROCESS_NAME}} combined CPU >= ${AGENT_WATCHDOG_CPU_PCT}% for ${idle_elapsed}s as of $(date -u +%FT%TZ); killing pgid $agent_pgid"
+        ps -eo pid,ppid,pgid,pcpu,etime,comm 2>/dev/null
+        for target_pid in $target_pids; do cat "/proc/$target_pid/status" 2>/dev/null; done
+      } > /output/agent/.watchdog-killed 2>&1
+      kill -TERM -- "-$agent_pgid" 2>/dev/null
+      sleep 5
+      kill -KILL -- "-$agent_pgid" 2>/dev/null
+      break
+    fi
+  done
+  wait "$agent_pid" 2>/dev/null || rc=$?
+  [ -f /output/agent/.watchdog-killed ] && rc=99
+else
+  timeout -k 30 "${TIMEOUT:-300}" gosu agent env -i \
+    PATH=/usr/local/bin:/usr/local/sbin:/usr/sbin:/usr/bin:/sbin:/bin \
+    HOME=/home/agent USER=agent LANG=C.UTF-8 \
+    TASK="${TASK:-}" MODEL="${MODEL:-}" TIMEOUT="${TIMEOUT:-300}" \
+    EVAL_AGENT_REASONING_EFFORT="${EVAL_AGENT_REASONING_EFFORT:-}" \
+    OPENAI_BASE_URL="${OPENAI_BASE_URL:-}" OPENAI_API_KEY=sk-proxy \
+    ANTHROPIC_BASE_URL="${ANTHROPIC_BASE_URL:-}" ANTHROPIC_API_KEY=sk-proxy \
+    GOOGLE_GEMINI_BASE_URL="${GOOGLE_GEMINI_BASE_URL:-}" GEMINI_API_KEY=sk-proxy \
+    "${advisor_env[@]}" \
+    "${opencode_env[@]}" \
+    /run.sh > /output/agent/stdout.log 2> /output/agent/stderr.log || rc=$?
+fi
 printf '%s' "$rc" > /output/agent/.exit-code
 exit "$rc"
