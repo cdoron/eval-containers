@@ -134,10 +134,25 @@ AGENT_WATCHDOG_POLL_SECONDS="${AGENT_WATCHDOG_POLL_SECONDS:-30}"
 AGENT_WATCHDOG_CPU_PCT="${AGENT_WATCHDOG_CPU_PCT:-50}"
 HZ="$(getconf CLK_TCK 2>/dev/null || echo 100)"
 
+# Shared with both the watchdog and plain branches below so the env
+# allow-list has exactly one home here too — previously duplicated verbatim
+# in each branch, an easy way for a future var addition to land in only one.
+agent_env=(
+  PATH=/usr/local/bin:/usr/local/sbin:/usr/sbin:/usr/bin:/sbin:/bin
+  HOME=/home/agent USER=agent LANG=C.UTF-8
+  TASK="${TASK:-}" MODEL="${MODEL:-}" TIMEOUT="${TIMEOUT:-300}"
+  EVAL_AGENT_REASONING_EFFORT="${EVAL_AGENT_REASONING_EFFORT:-}"
+  OPENAI_BASE_URL="${OPENAI_BASE_URL:-}" OPENAI_API_KEY=sk-proxy
+  ANTHROPIC_BASE_URL="${ANTHROPIC_BASE_URL:-}" ANTHROPIC_API_KEY=sk-proxy
+  GOOGLE_GEMINI_BASE_URL="${GOOGLE_GEMINI_BASE_URL:-}" GEMINI_API_KEY=sk-proxy
+  "${advisor_env[@]}"
+  "${opencode_env[@]}"
+)
+
 # Not exec'd: record the exit status for write-result (rule 16). 124 = timeout
 # (from the `timeout -k 30` below); 99 = killed early by the watchdog above.
 rc=0
-if [ -n "$AGENT_WATCHDOG_PROCESS_NAME" ] && [ "$AGENT_WATCHDOG_IDLE_SECONDS" -gt 0 ]; then
+if [ -n "$AGENT_WATCHDOG_PROCESS_NAME" ] && [ "$AGENT_WATCHDOG_IDLE_SECONDS" -gt 0 ] && [ "$AGENT_WATCHDOG_POLL_SECONDS" -gt 0 ]; then
   # Retries of the same task/index can reuse this exact /output path (e.g.
   # AppWorld's Indexed Job mounts the same PVC subpath for every attempt of a
   # given completion index) -- without this, a marker left by an earlier
@@ -145,15 +160,7 @@ if [ -n "$AGENT_WATCHDOG_PROCESS_NAME" ] && [ "$AGENT_WATCHDOG_IDLE_SECONDS" -gt
   # if it completes cleanly.
   rm -f /output/agent/.watchdog-killed
   setsid timeout -k 30 "${TIMEOUT:-300}" gosu agent env -i \
-    PATH=/usr/local/bin:/usr/local/sbin:/usr/sbin:/usr/bin:/sbin:/bin \
-    HOME=/home/agent USER=agent LANG=C.UTF-8 \
-    TASK="${TASK:-}" MODEL="${MODEL:-}" TIMEOUT="${TIMEOUT:-300}" \
-    EVAL_AGENT_REASONING_EFFORT="${EVAL_AGENT_REASONING_EFFORT:-}" \
-    OPENAI_BASE_URL="${OPENAI_BASE_URL:-}" OPENAI_API_KEY=sk-proxy \
-    ANTHROPIC_BASE_URL="${ANTHROPIC_BASE_URL:-}" ANTHROPIC_API_KEY=sk-proxy \
-    GOOGLE_GEMINI_BASE_URL="${GOOGLE_GEMINI_BASE_URL:-}" GEMINI_API_KEY=sk-proxy \
-    "${advisor_env[@]}" \
-    "${opencode_env[@]}" \
+    "${agent_env[@]}" \
     /run.sh > /output/agent/stdout.log 2> /output/agent/stderr.log &
   agent_pid=$!
   agent_pgid=$agent_pid   # setsid makes the backgrounded command its own session/group leader.
@@ -203,15 +210,7 @@ if [ -n "$AGENT_WATCHDOG_PROCESS_NAME" ] && [ "$AGENT_WATCHDOG_IDLE_SECONDS" -gt
   [ -f /output/agent/.watchdog-killed ] && rc=99
 else
   timeout -k 30 "${TIMEOUT:-300}" gosu agent env -i \
-    PATH=/usr/local/bin:/usr/local/sbin:/usr/sbin:/usr/bin:/sbin:/bin \
-    HOME=/home/agent USER=agent LANG=C.UTF-8 \
-    TASK="${TASK:-}" MODEL="${MODEL:-}" TIMEOUT="${TIMEOUT:-300}" \
-    EVAL_AGENT_REASONING_EFFORT="${EVAL_AGENT_REASONING_EFFORT:-}" \
-    OPENAI_BASE_URL="${OPENAI_BASE_URL:-}" OPENAI_API_KEY=sk-proxy \
-    ANTHROPIC_BASE_URL="${ANTHROPIC_BASE_URL:-}" ANTHROPIC_API_KEY=sk-proxy \
-    GOOGLE_GEMINI_BASE_URL="${GOOGLE_GEMINI_BASE_URL:-}" GEMINI_API_KEY=sk-proxy \
-    "${advisor_env[@]}" \
-    "${opencode_env[@]}" \
+    "${agent_env[@]}" \
     /run.sh > /output/agent/stdout.log 2> /output/agent/stderr.log || rc=$?
 fi
 printf '%s' "$rc" > /output/agent/.exit-code
