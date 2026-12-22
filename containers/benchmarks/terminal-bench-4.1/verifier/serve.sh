@@ -16,5 +16,14 @@ while true; do
   timeout "$(cat "$IO/timeout" 2>/dev/null || echo 600)" bash /tests/test.sh > "$IO/out/test.log" 2>&1
   echo "$?" > "$IO/out/test.rc"
   cp -a /logs/verifier/. "$IO/out/" 2>/dev/null || true
+  # cp -a preserves /logs/verifier's permissions, which test.sh (run root-only,
+  # per the /tests chmod 700 isolation) can leave root-only/non-world-readable --
+  # fine for the protected source, but this copy is the handoff directory the
+  # runner's own fetch step reads from outside this container, which doesn't
+  # run as that owner. Confirmed live 2026-12-17: reward.txt (and others)
+  # landing non-world-readable here caused "tar: ... Permission denied" on
+  # fetch for several tasks. Only the copy gets relaxed; /logs/verifier itself
+  # is untouched.
+  chmod -R a+rX "$IO/out" 2>/dev/null || true
   touch "$IO/done"
 done

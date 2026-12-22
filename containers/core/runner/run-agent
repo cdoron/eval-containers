@@ -128,6 +128,21 @@ fi
 # wedge (e.g. ".opencode python" for AppWorld) and summing their CPU ticks
 # fixes this without losing the original tool-subprocess exclusion, since
 # none of the named processes are themselves a transient tool call.
+#
+# A literal "*" switches to a third mode: match every process in the task's
+# own setsid process group, by membership rather than by name. For a
+# heterogeneous per-task benchmark (terminal-bench-4.1: each task execs a
+# different tool -- a verilog synthesizer, a CAD binary, a training script,
+# ...) there's no fixed name list to enumerate the way AppWorld/SWE-bench
+# have one fixed sandbox runtime. With AGENT_WATCHDOG_CPU_PCT=0 this loses
+# none of the two named modes' remaining protection (CPU level is already
+# ignored at that threshold) while fixing the actual observed failure mode:
+# a 41-task terminal-bench-4.1 baseline run with ".opencode"-only matching
+# caught only 9/19 real wedges (the agent's own process had exited or
+# never matched that exact name during the other 10, which then burned the
+# full task timeout uncaught) -- confirmed via trajectory.jsonl showing
+# zero further LiteLLM calls, success OR failure, for the rest of each
+# missed task's run, ruling out a stuck upstream call as the cause.
 AGENT_WATCHDOG_PROCESS_NAME="${AGENT_WATCHDOG_PROCESS_NAME:-}"
 AGENT_WATCHDOG_IDLE_SECONDS="${AGENT_WATCHDOG_IDLE_SECONDS:-0}"
 AGENT_WATCHDOG_POLL_SECONDS="${AGENT_WATCHDOG_POLL_SECONDS:-30}"
@@ -171,10 +186,22 @@ if [ -n "$AGENT_WATCHDOG_PROCESS_NAME" ] && [ "$AGENT_WATCHDOG_IDLE_SECONDS" -gt
     kill -0 "$agent_pid" 2>/dev/null || break
 
     bytes=$(cat /output/agent/stdout.log /output/agent/stderr.log /output/trajectory.jsonl 2>/dev/null | wc -c)
-    target_pids=$(ps -eo pid,comm 2>/dev/null | awk -v names="$AGENT_WATCHDOG_PROCESS_NAME" '
-      BEGIN { n = split(names, want, " ") }
-      { for (i = 1; i <= n; i++) if ($2 == want[i]) { print $1; next } }
-    ')
+    if [ "$AGENT_WATCHDOG_PROCESS_NAME" = "*" ]; then
+      # Match the task's whole process tree (everything sharing its setsid
+      # process group) instead of fixed names. Needed for benchmarks like
+      # terminal-bench-4.1 where each task execs a different tool (a
+      # verilog synthesizer, a CAD binary, a training script, ...) as the
+      # actual long-lived worker -- there is no fixed per-benchmark name
+      # list to maintain the way AppWorld/SWE-bench have (".opencode
+      # python" / ".opencode"), and a name-based match silently never
+      # fires for any task whose worker isn't named `.opencode` itself.
+      target_pids=$(ps -eo pid,pgid 2>/dev/null | awk -v pgid="$agent_pgid" '$2 == pgid { print $1 }')
+    else
+      target_pids=$(ps -eo pid,comm 2>/dev/null | awk -v names="$AGENT_WATCHDOG_PROCESS_NAME" '
+        BEGIN { n = split(names, want, " ") }
+        { for (i = 1; i <= n; i++) if ($2 == want[i]) { print $1; next } }
+      ')
+    fi
     ticks=0
     for target_pid in $target_pids; do
       t=$(awk '{print $14+$15}' "/proc/$target_pid/stat" 2>/dev/null) || t=0

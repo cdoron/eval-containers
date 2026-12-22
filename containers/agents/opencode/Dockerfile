@@ -42,13 +42,20 @@ if [ -n "${EVAL_MODEL_USER:-}" ]; then
   provider_options_extra=',"user":"'"$EVAL_MODEL_USER"'"'
 fi
 cat > "$HOME/.config/opencode/opencode.json" <<CONF
-{"\$schema":"https://opencode.ai/config.json","model":"eval-containers/${EVAL_MODEL:-default}","small_model":"eval-containers/${EVAL_MODEL:-default}","disabled_providers":["anthropic","openai"],"provider":{"eval-containers":{"npm":"@ai-sdk/openai-compatible","name":"Eval Containers LiteLLM Proxy","options":{"baseURL":"${OPENAI_BASE_URL:-http://model:4000/v1}","apiKey":"${OPENAI_API_KEY:-sk-proxy}"${provider_options_extra}},"models":{"${EVAL_MODEL:-default}":{"name":"Eval Containers Proxy Model"}}}},"permission":{"edit":"allow","bash":"allow","webfetch":"allow","external_directory":"allow"},"autoshare":false}
+{"\$schema":"https://opencode.ai/config.json","model":"eval-containers/${EVAL_MODEL:-default}","small_model":"eval-containers/${EVAL_MODEL:-default}","disabled_providers":["anthropic","openai"],"provider":{"eval-containers":{"npm":"@ai-sdk/openai-compatible","name":"Eval Containers LiteLLM Proxy","options":{"baseURL":"${OPENAI_BASE_URL:-http://model:4000/v1}","apiKey":"${OPENAI_API_KEY:-sk-proxy}"${provider_options_extra}},"models":{"${EVAL_MODEL:-default}":{"name":"Eval Containers Proxy Model"}}}},"permission":{"edit":"allow","bash":"allow","webfetch":"allow","external_directory":"allow","doom_loop":"allow"},"autoshare":false}
 CONF
 export OPENAI_API_KEY="${OPENAI_API_KEY:-sk-proxy}"
 export ANTHROPIC_API_KEY="${ANTHROPIC_API_KEY:-sk-proxy}"
 export OPENCODE_DISABLE_AUTOUPDATE=1
 export OPENCODE_DISABLE_MODELS_FETCH=1
-exec opencode run --model "eval-containers/${EVAL_MODEL:-default}" "$TASK"
+# Headless run has no one to answer an "ask" permission prompt, so a doom_loop
+# (3x identical repeated tool call) or external_directory prompt would block
+# forever with no user to respond -- allow both outright instead of risking a
+# silent hang. Likewise, LSP servers auto-download on first touch of a given
+# file type; task sandboxes with no general internet egress would hang on
+# that download instead of failing fast, so disable it.
+export OPENCODE_DISABLE_LSP_DOWNLOAD=1
+exec opencode run --print-logs --log-level DEBUG --model "eval-containers/${EVAL_MODEL:-default}" "$TASK"
 E
 
 ENTRYPOINT ["/run.sh"]

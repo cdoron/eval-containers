@@ -23,6 +23,17 @@ IMAGE="${1:?usage: build.sh <image> <task-id>}"
 TASK="${2:?usage: build.sh <image> <task-id>}"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 
+# Every docker build below targets this platform explicitly. Without it,
+# `docker build` defaults to the invoking host's native arch -- on an Apple
+# Silicon dev machine that's arm64, but every task env/verifier/agent
+# container here ends up running on the cluster's amd64 nodes, which
+# produces "exec format error" at container start (confirmed live
+# 2026-12-17, first-ever run of this benchmark's build path). Unlike the
+# other benchmarks' per-task builds (routed through the eval-containers
+# CLI's own buildx bake, which already sets --platform), this script calls
+# bare `docker build` directly and never did.
+PLATFORM="${PLATFORM:-linux/amd64}"
+
 # Pinned terminal-bench v4.1.0 commit — single source of truth for the ref,
 # propagated to the image (ENV TBENCH_REF) so solution.sh fetches the matching gold.
 REF=4070d6cef56a7d20cb5dc98d5e10ada88a6b9440
@@ -53,20 +64,44 @@ TASKDIR="${SRC}/tasks/${TASK}"
 
 # A just-built local image is occasionally not yet resolvable as a FROM base ("not found"),
 # so retry the two builds that consume one.
-retry() { local n; for n in 1 2 3; do "$@" && return 0; echo "[terminal-bench-4.1] retry $n/3: $*" >&2; sleep 5; done; return 1; }
+#
+# 2026-12-20: the apt-mirror "invalid signature" failures below were re-observed
+# persisting even at PARALLELISM=5 and even via a standalone, zero-concurrency
+# `docker run debian:bookworm apt-get update` run by hand at the same time --
+# so this isn't purely a concurrency flake, it's sometimes a sustained bad patch
+# on the path to the mirror (observed clearing after a couple of minutes in
+# earlier testing). Widened from 3 fixed 5s retries to 5 retries with increasing
+# backoff (10/20/40/80s, ~2.5min total) to actually span one of these windows.
+retry() {
+	local n delay=10
+	for n in 1 2 3 4 5; do
+		"$@" && return 0
+		echo "[terminal-bench-4.1] retry $n/5: $* (sleeping ${delay}s)" >&2
+		sleep "${delay}"
+		delay=$((delay * 2))
+	done
+	return 1
+}
 
 # The local docker store has been seen to drop a just-built base image before the next
 # build uses it (low disk / image GC). Rebuild a missing base (cached, so cheap) rather than fail.
-ensure_env() { docker image inspect "${ENVIMG}" >/dev/null 2>&1 || docker build --provenance=false --sbom=false -t "${ENVIMG}" "${TASKDIR}/environment"; }
-ensure_ver() { docker image inspect "${VERIMG}" >/dev/null 2>&1 || docker build --provenance=false --sbom=false -t "${VERIMG}" "${TASKDIR}/tests"; }
-dbuild_ver() { ensure_ver && docker build "$@"; }
-dbuild_overlay() { ensure_env && docker build "$@"; }
+ensure_env() { docker image inspect "${ENVIMG}" >/dev/null 2>&1 || retry docker build --platform "${PLATFORM}" --provenance=false --sbom=false -t "${ENVIMG}" "${TASKDIR}/environment"; }
+ensure_ver() { docker image inspect "${VERIMG}" >/dev/null 2>&1 || retry docker build --platform "${PLATFORM}" --provenance=false --sbom=false -t "${VERIMG}" "${TASKDIR}/tests"; }
+dbuild_ver() { ensure_ver && docker build --platform "${PLATFORM}" "$@"; }
+dbuild_overlay() { ensure_env && docker build --platform "${PLATFORM}" "$@"; }
 
 echo "[terminal-bench-4.1] 1/3 building task env for '${TASK}' (environment/Dockerfile)"
-docker build --provenance=false --sbom=false -t "${ENVIMG}" "${TASKDIR}/environment"
+# retry: observed live under PARALLELISM=10 (2026-12-20) -- concurrent emulated
+# (amd64-on-arm64) builds intermittently get "At least one invalid signature was
+# encountered" from archive.ubuntu.com/security.ubuntu.com's apt-get update on
+# this and the verifier build below, at a rate that scales with concurrency
+# (~20% of builds at 5-way, ~47% at 10-way). A plain standalone `apt-get update`
+# always succeeds right after, and task Dockerfiles are upstream/unowned here,
+# so retrying the whole build is the simplest fix available to us.
+retry docker build --platform "${PLATFORM}" --provenance=false --sbom=false -t "${ENVIMG}" "${TASKDIR}/environment"
 
 echo "[terminal-bench-4.1] 2/3 building verifier env + container (tests/Dockerfile + serve loop)"
-docker build --provenance=false --sbom=false -t "${VERIMG}" "${TASKDIR}/tests"
+retry docker build --platform "${PLATFORM}" --provenance=false --sbom=false -t "${VERIMG}" "${TASKDIR}/tests"
 
 # Overlay build context: instruction.md + meta/, derived from task.toml. The agent
 # image carries only the artifact list, service-less collect commands, timeouts.
@@ -107,7 +142,7 @@ with open(vdockerfile, "a") as f:
 PY
 # A CA bundle for the oracle (solution.sh fetches the gold over TLS; task envs often
 # ship none). Public data, root-only in /.meta. Prefer the verifier image's own.
-docker run --rm --entrypoint cat "${VERIMG}" /etc/ssl/certs/ca-certificates.crt > "${CTX}/meta/ca-bundle.crt" 2>/dev/null \
+docker run --rm --platform "${PLATFORM}" --entrypoint cat "${VERIMG}" /etc/ssl/certs/ca-certificates.crt > "${CTX}/meta/ca-bundle.crt" 2>/dev/null \
   || python3 -I -c 'import ssl;print(open(ssl.get_default_verify_paths().cafile).read())' > "${CTX}/meta/ca-bundle.crt" 2>/dev/null \
   || : > "${CTX}/meta/ca-bundle.crt"
 INTERNET="$(cat "${CTX}/internet")"; rm -f "${CTX}/internet"
