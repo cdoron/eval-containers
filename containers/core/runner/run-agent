@@ -31,12 +31,27 @@ fi
 # Every value is read from the inherited environment — exported by
 # /usr/local/bin/run (single-container) or set by the orchestrator (compose/k8s).
 #
+# EVAL_OPENCODE_HEADLESS_HARDENING (1 = on) makes the opencode and
+# opencode-advisory run.sh allow doom_loop, skip LSP auto-download and log at
+# DEBUG. It defaults on only for terminal-bench-4.1, where those were confirmed
+# to prevent silent hangs; every other benchmark keeps opencode's stock behavior
+# unless it sets the var itself (an explicit 0 or 1 always wins). The benchmark
+# is read from BENCHMARK as well as EVAL_BENCHMARK: compose/oracle runs leave
+# EVAL_BENCHMARK at the value baked into the image (`tbench` here), and only
+# BENCHMARK carries the real name there.
+opencode_hardening="${EVAL_OPENCODE_HEADLESS_HARDENING:-}"
+if [ -z "$opencode_hardening" ] &&
+  { [ "${BENCHMARK:-}" = "terminal-bench-4.1" ] || [ "${EVAL_BENCHMARK:-}" = "terminal-bench-4.1" ]; }; then
+  opencode_hardening=1
+fi
+
 # Advisor configuration is agent-owned. Keep it out of every other agent's
 # scrubbed environment so adding opencode-advisory cannot change their runtime
 # contract, even through otherwise harmless empty/default variables.
 advisor_env=()
 if [ "${EVAL_AGENT:-}" = "opencode-advisory" ]; then
   advisor_env=(
+    "EVAL_OPENCODE_HEADLESS_HARDENING=${opencode_hardening}"
     "ADVISORY_GATEWAY_URL=${ADVISORY_GATEWAY_URL:-}"
     "EVAL_ADVISORY_CONFIG=${EVAL_ADVISORY_CONFIG:-}"
     "EVAL_EXECUTOR_SYSTEM_PROMPT=${EVAL_EXECUTOR_SYSTEM_PROMPT:-}"
@@ -89,18 +104,8 @@ fi
 # set agent.steps without any image rebuild. Scoped to opencode only, kept out
 # of every other agent's scrubbed environment so adding it cannot change their
 # runtime contract, even through an otherwise harmless empty/default variable.
-#
-# EVAL_OPENCODE_HEADLESS_HARDENING (1 = on) makes opencode's run.sh allow
-# doom_loop, skip LSP auto-download and log at DEBUG. It defaults on only for
-# terminal-bench-4.1, where those were confirmed to prevent silent hangs; every
-# other benchmark keeps opencode's stock behavior unless it sets the var itself
-# (an explicit 0 or 1 always wins).
 opencode_env=()
 if [ "${EVAL_AGENT:-}" = "opencode" ]; then
-  opencode_hardening="${EVAL_OPENCODE_HEADLESS_HARDENING:-}"
-  if [ -z "$opencode_hardening" ] && [ "${EVAL_BENCHMARK:-}" = "terminal-bench-4.1" ]; then
-    opencode_hardening=1
-  fi
   opencode_env=(
     "OPENCODE_CONFIG_CONTENT=${OPENCODE_CONFIG_CONTENT:-}"
     "EVAL_MODEL_USER=${EVAL_MODEL_USER:-}"
@@ -145,9 +150,16 @@ fi
 # heterogeneous per-task benchmark (terminal-bench-4.1: each task execs a
 # different tool -- a verilog synthesizer, a CAD binary, a training script,
 # ...) there's no fixed name list to enumerate the way AppWorld/SWE-bench
-# have one fixed sandbox runtime. With AGENT_WATCHDOG_CPU_PCT=0 this loses
-# none of the two named modes' remaining protection (CPU level is already
-# ignored at that threshold) while fixing the actual observed failure mode:
+# have one fixed sandbox runtime.
+#
+# Trade-off: the group includes the agent's tool subprocesses, so this mode
+# gives up the named modes' tool-subprocess exclusion. A long compile or
+# training script counts as busy CPU like any other member, and with
+# AGENT_WATCHDOG_CPU_PCT=0 (the intended setting) the CPU check is ignored, so
+# the watchdog reduces to "no output growth for AGENT_WATCHDOG_IDLE_SECONDS".
+# Set IDLE_SECONDS longer than the longest legitimately silent stretch of any
+# task, or a slow-but-working run is killed (exit 99). It fixes the actual
+# observed failure mode:
 # a 41-task terminal-bench-4.1 baseline run with ".opencode"-only matching
 # caught only 9/19 real wedges (the agent's own process had exited or
 # never matched that exact name during the other 10, which then burned the

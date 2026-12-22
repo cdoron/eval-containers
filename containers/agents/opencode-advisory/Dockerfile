@@ -203,8 +203,21 @@ case "$advisor_invocation_policy" in
     exit 2
     ;;
 esac
+# Opt-in (EVAL_OPENCODE_HEADLESS_HARDENING=1, set by run-agent for
+# terminal-bench-4.1 only), identical to the plain opencode agent so a
+# baseline-vs-advisor comparison on that benchmark isn't confounded: a headless
+# run has no one to answer an "ask" prompt, so a doom_loop would block forever
+# (allow it); LSP auto-download would hang in a sandbox without internet egress
+# (disable it). Off by default so other benchmarks keep opencode's stock behavior.
+permission_extra=""
+run_log_flags=""
+if [ "${EVAL_OPENCODE_HEADLESS_HARDENING:-}" = "1" ]; then
+  permission_extra=',"doom_loop":"allow"'
+  run_log_flags="--print-logs --log-level DEBUG"
+  export OPENCODE_DISABLE_LSP_DOWNLOAD=1
+fi
 cat > "$HOME/.config/opencode/opencode.json" <<CONF
-{"\$schema":"https://opencode.ai/config.json","model":"eval-containers/${EVAL_MODEL:-default}","small_model":"eval-containers/${EVAL_MODEL:-default}","disabled_providers":["anthropic","openai"],"provider":{"eval-containers":{"npm":"@ai-sdk/openai-compatible","name":"Eval Containers LiteLLM Proxy","options":{"baseURL":"${opencode_base_url}","apiKey":"${OPENAI_API_KEY:-sk-proxy}"${provider_options_extra}},"models":{"${EVAL_MODEL:-default}":{"name":"Eval Containers Proxy Model"${model_limits}}}}},"permission":{"edit":"allow","bash":"allow","webfetch":"allow","external_directory":"allow"},"autoshare":false${agent_config}${instructions}${plugins}}
+{"\$schema":"https://opencode.ai/config.json","model":"eval-containers/${EVAL_MODEL:-default}","small_model":"eval-containers/${EVAL_MODEL:-default}","disabled_providers":["anthropic","openai"],"provider":{"eval-containers":{"npm":"@ai-sdk/openai-compatible","name":"Eval Containers LiteLLM Proxy","options":{"baseURL":"${opencode_base_url}","apiKey":"${OPENAI_API_KEY:-sk-proxy}"${provider_options_extra}},"models":{"${EVAL_MODEL:-default}":{"name":"Eval Containers Proxy Model"${model_limits}}}}},"permission":{"edit":"allow","bash":"allow","webfetch":"allow","external_directory":"allow"${permission_extra}},"autoshare":false${agent_config}${instructions}${plugins}}
 CONF
 
 if [ -n "$base_system_prompt" ]; then
@@ -228,7 +241,7 @@ export ADVISORY_GATEWAY_URL="${ADVISORY_GATEWAY_URL:-http://advisor:8001}"
 
 if [ "$advisor_invocation_policy" != self-initiated ]; then
   rc=0
-  opencode run --model "eval-containers/${EVAL_MODEL:-default}" "${opencode_agent_args[@]}" "$TASK" &
+  opencode run ${run_log_flags} --model "eval-containers/${EVAL_MODEL:-default}" "${opencode_agent_args[@]}" "$TASK" &
   opencode_pid=$!
   stop_platform_mode() {
     kill "$opencode_pid" 2>/dev/null || true
@@ -239,7 +252,7 @@ if [ "$advisor_invocation_policy" != self-initiated ]; then
   wait "$opencode_pid" || rc=$?
   exit "$rc"
 fi
-exec opencode run --model "eval-containers/${EVAL_MODEL:-default}" "${opencode_agent_args[@]}" "$TASK"
+exec opencode run ${run_log_flags} --model "eval-containers/${EVAL_MODEL:-default}" "${opencode_agent_args[@]}" "$TASK"
 E
 
 ENTRYPOINT ["/run.sh"]

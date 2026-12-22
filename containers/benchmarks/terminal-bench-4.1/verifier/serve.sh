@@ -12,6 +12,11 @@ mkdir -p "$IO/out" /logs/verifier
 while true; do
   while [ ! -f "$IO/go" ]; do sleep 1; done
   rm -f "$IO/go"
+  # Start each grade clean: a test.sh that times out or dies before writing
+  # reward.txt must not inherit the previous request's reward.txt/logs (e.g. the
+  # oracle's gold run, then a no-op run in the same pod), which the copy below
+  # would hand back as if it were this request's result.
+  find /logs/verifier "$IO/out" -mindepth 1 -delete 2>/dev/null || true
   if [ -s "$IO/in.tar" ]; then tar -xpf "$IO/in.tar" --no-same-owner -C / ; fi
   timeout "$(cat "$IO/timeout" 2>/dev/null || echo 600)" bash /tests/test.sh > "$IO/out/test.log" 2>&1
   echo "$?" > "$IO/out/test.rc"
