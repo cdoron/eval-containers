@@ -119,6 +119,23 @@ spec:
           volumeMounts:
             {{- include "eval.outputMount" $v | nindent 12 }}
 
+        {{- if $v.verifier.enabled }}
+        # Separate-verifier container (Harbor `environment_mode = "separate"`):
+        # a native sidecar from the task's own verifier image, sharing
+        # /verifier-io with the runner. It holds no agent; the runner holds no
+        # tests. No `command:` override — the verifier image's own Dockerfile
+        # sets ENTRYPOINT/CMD to its serve loop, so this stays generic rather
+        # than hardcoding one benchmark's binary name into the shared chart.
+        - name: verifier
+          restartPolicy: Always
+          image: {{ include "eval.verifierImage" $v }}
+          imagePullPolicy: {{ $v.imagePullPolicy | default "IfNotPresent" }}
+          resources:
+            {{- toYaml ($v.verifier.resources | default $v.resources) | nindent 12 }}
+          volumeMounts:
+            - { name: verifier-io, mountPath: /verifier-io }
+        {{- end }}
+
       containers:
         - name: runner
           image: {{ include "eval.runnerImage" $v }}
@@ -173,6 +190,9 @@ spec:
             {{- include "eval.outputMount" $v | nindent 12 }}
             - { name: tmp,    mountPath: /tmp }
             - { name: logs,   mountPath: /logs }
+            {{- if $v.verifier.enabled }}
+            - { name: verifier-io, mountPath: /verifier-io }
+            {{- end }}
             {{- with $v.runnerExtraVolumeMounts }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
@@ -182,6 +202,12 @@ spec:
           {{- $v.outputVolume | default (dict "emptyDir" dict) | toYaml | nindent 10 }}
         - { name: tmp,    emptyDir: { medium: Memory, sizeLimit: 1Gi } }
         - { name: logs,   emptyDir: { medium: Memory, sizeLimit: 100Mi } }
+        {{- if $v.verifier.enabled }}
+        # Disk-backed, not Memory: artifacts tarred through here (test fixtures,
+        # build outputs) can be larger than tmp/logs, and the pod's own
+        # ephemeral-storage limit already bounds it (preset-sized per benchmark).
+        - { name: verifier-io, emptyDir: {} }
+        {{- end }}
         {{- with $v.extraVolumes }}
         {{- toYaml . | nindent 8 }}
         {{- end }}
