@@ -27,7 +27,8 @@ ARG EVAL_INTERNET=true
 LABEL eval.benchmark.internet="${EVAL_INTERNET}"
 ENV EVAL_INTERNET=${EVAL_INTERNET}
 LABEL eval.benchmark.url="https://github.com/harbor-framework/terminal-bench"
-LABEL eval.benchmark.released="true"
+# No eval.benchmark.released label yet: rule 21a requires a recorded replay
+# fixture (tests/run/replay/fixtures/) first, and none exists for this benchmark.
 # EVAL_TASK_ID is the per-task marker (rule 24a/24f); TBENCH_TASK pins the real task
 # name for solution.sh, since the oracle/runner override EVAL_TASK_ID at run time.
 ARG EVAL_TASK_ID

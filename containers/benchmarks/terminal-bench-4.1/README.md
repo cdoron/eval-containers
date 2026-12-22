@@ -9,7 +9,7 @@ Terminal-Bench 4.1 (Harbor) — terminal tasks, built from upstream source.
 | Tasks | 66 upstream (`tasks/<task>` at `v4.1.0`); 41 published — `excluded.txt` drops 25 (3 GPU, 11 multi-service, 5 failed to build, 6 gold scored 0 in the sweep) |
 | Environment | per-task |
 | Internet required | per task: true, except `batched-eval-parity` and `lake-temp-glm` (`allow_internet = false` → `EVAL_INTERNET=false` for the agent; the verifier is labeled `eval.verifier.internet` from its own `[verifier.environment].allow_internet`) |
-| Released | yes (replay fixture: `terminal-bench-4.1-coq-block-bound-claude-code`) |
+| Released | no (needs a recorded replay fixture first; rule 21a) |
 | Upstream | [github.com/harbor-framework/terminal-bench](https://github.com/harbor-framework/terminal-bench) @ `v4.1.0` (`4070d6ce`) |
 | License | Apache-2.0 (see `## License`) |
 
