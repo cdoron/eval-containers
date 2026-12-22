@@ -89,11 +89,22 @@ fi
 # set agent.steps without any image rebuild. Scoped to opencode only, kept out
 # of every other agent's scrubbed environment so adding it cannot change their
 # runtime contract, even through an otherwise harmless empty/default variable.
+#
+# EVAL_OPENCODE_HEADLESS_HARDENING (1 = on) makes opencode's run.sh allow
+# doom_loop, skip LSP auto-download and log at DEBUG. It defaults on only for
+# terminal-bench-4.1, where those were confirmed to prevent silent hangs; every
+# other benchmark keeps opencode's stock behavior unless it sets the var itself
+# (an explicit 0 or 1 always wins).
 opencode_env=()
 if [ "${EVAL_AGENT:-}" = "opencode" ]; then
+  opencode_hardening="${EVAL_OPENCODE_HEADLESS_HARDENING:-}"
+  if [ -z "$opencode_hardening" ] && [ "${EVAL_BENCHMARK:-}" = "terminal-bench-4.1" ]; then
+    opencode_hardening=1
+  fi
   opencode_env=(
     "OPENCODE_CONFIG_CONTENT=${OPENCODE_CONFIG_CONTENT:-}"
     "EVAL_MODEL_USER=${EVAL_MODEL_USER:-}"
+    "EVAL_OPENCODE_HEADLESS_HARDENING=${opencode_hardening}"
   )
 fi
 
