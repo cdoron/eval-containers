@@ -62,7 +62,11 @@ export OPENAI_API_KEY="${OPENAI_API_KEY:-sk-proxy}"
 export ANTHROPIC_API_KEY="${ANTHROPIC_API_KEY:-sk-proxy}"
 export OPENCODE_DISABLE_AUTOUPDATE=1
 export OPENCODE_DISABLE_MODELS_FETCH=1
-exec opencode run ${run_log_flags} --model "eval-containers/${EVAL_MODEL:-default}" "$TASK"
+# `--` ends option parsing. DeepSWE's ink-grid-box-layout instruction starts
+# with "- Update ..."; without it opencode-ai 1.4.3 treats the task prose as a
+# flag, prints usage, and exits 1 without running. Verified with 1.4.3: `run
+# -- --help` starts a run with "--help" as the message rather than showing help.
+exec opencode run ${run_log_flags} --model "eval-containers/${EVAL_MODEL:-default}" -- "$TASK"
 E
 
 ENTRYPOINT ["/run.sh"]

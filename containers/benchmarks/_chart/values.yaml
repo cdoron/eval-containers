@@ -55,9 +55,25 @@ maxBudget: ""
 
 # ── Knobs a benchmark MAY override in its values.yaml ────────────────────────
 timeout: "300"
-# activeDeadlineSeconds unset -> derives from timeout + deadlineGrace; grace must cover grading (scicode's is 600s).
+# Overrides a preset's `timeout` for this run (`--set timeoutOverride=28800`). Plain
+# `--set timeout=` cannot win: a preset is mergeOverwrite'd on top of .Values, so a
+# benchmark that pins a timeout would ignore it. The right budget is a property of
+# the MODEL, not the benchmark — see presets/deepswe.yaml for measured per-model
+# recommendations. Empty -> the preset (or this default) applies.
+timeoutOverride: ""
+# activeDeadlineSeconds unset -> derives from timeout + deadlineGrace; grace
+# must cover grading (scicode's is 600s).
 deadlineGrace: 600
 activeDeadlineSeconds: ""
+# The runner's /tmp. `memory`: a 1Gi in-memory emptyDir, so a full /tmp fails
+# with ENOSPC rather than an eviction, but it counts against the memory limit and
+# is too small for a task that builds a large toolchain (#821: one cold
+# `go build ./...` of helm peaks at ~1.6 GB of Go temp files). `disk`: a
+# disk-backed emptyDir with no size of its own. It shares the runner's
+# ephemeral-storage limit with the rest of its scratch disk, and going past that
+# limit gets the pod EVICTED (no ENOSPC, no result). A preset opts in, and it is
+# structural: a preset's value wins over `--set tmpVolume=`.
+tmpVolume: memory
 # Job overrides the image command, so invoke the launcher explicitly:
 # /entrypoint.sh (task setup) execs /usr/local/bin/run (the pipeline).
 runnerArgs: "/entrypoint.sh /usr/local/bin/run; rc=$?; /usr/local/bin/reap-sidecars; exit $rc"

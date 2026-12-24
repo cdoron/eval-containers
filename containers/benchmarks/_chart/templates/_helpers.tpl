@@ -11,7 +11,19 @@ from --set and are never in a preset, so preset-wins is safe.
 {{- define "eval.values" -}}
 {{- $name := required "benchmark is required (--set benchmark=<x>)" .Values.benchmark -}}
 {{- $preset := .Files.Get (printf "presets/%s.yaml" $name) | fromYaml | default dict -}}
-{{- mergeOverwrite (deepCopy .Values) $preset | toYaml -}}
+{{- /* `timeout` is the one preset key an operator MUST be able to override per run:
+       the right agent budget is a property of the model, not the benchmark (deepswe
+       defaults to 3h and wants 8h for GLM-5.2 / claude-sonnet-5). Every other
+       preset key is structural topology that --set has no business changing, so the
+       preset still wins there. Without this, `--set timeout=` was silently ignored
+       for any benchmark carrying a preset: the rendered EVAL_TIMEOUT kept the preset
+       value, so the override looked applied but was not.
+       Written as a single mergeOverwrite chain (not a $merged variable + `set`) so
+       this define's output stays byte-identical in shape to what callers already
+       parse as YAML — an intermediate variable changed how empty string values
+       survived the round-trip and broke `helm lint`. */ -}}
+{{- $over := empty .Values.timeoutOverride | ternary dict (dict "timeout" (.Values.timeoutOverride | toString)) -}}
+{{- mergeOverwrite (deepCopy .Values) $preset $over | toYaml -}}
 {{- end -}}
 
 {{/* The runner's clean model name: the last segment of the <provider>/<model>
@@ -35,6 +47,15 @@ sweep-id: {{ . | quote }}
 {{- with .Values.queueName }}
 kueue.x-k8s.io/queue-name: {{ . | quote }}
 {{- end }}
+{{- end -}}
+
+{{/* eval.jobName — deliberately the Helm release name. deploy/oc/run.sh owns the
+     single safe/truncate algorithm (deploy/oc/_lib.sh::eval_job_name) and passes
+     its result as the release name; rendering the same value here keeps `oc
+     delete/get`, the applied object, and the output path in agreement. Helm
+     already validates release names, including the 53-character cap. */}}
+{{- define "eval.jobName" -}}
+{{- .releaseName -}}
 {{- end -}}
 
 {{/* Image refs. Default to the nested registry path; when

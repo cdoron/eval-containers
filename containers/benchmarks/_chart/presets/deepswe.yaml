@@ -1,0 +1,64 @@
+# DeepSWE v1.1 — per-task resources come from upstream's task.toml, which every
+# one of the 113 tasks sets identically:
+#   [agent].timeout_sec        = 10800 -> the default below (5400 before
+#                                upstream 0b9fabbb, 2026-08-26)
+#   [verifier].timeout_sec     = 1800  -> deadlineGrace (grading runs after the agent)
+#   [environment].cpus/memory  = 2 / 8192 MiB -> resources.limits (rule 24e:
+#                                must match compose.yaml's deploy.resources.limits)
+#
+# TIMEOUT IS UPSTREAM'S 10800s (3 h) AND IS MEANT TO BE OVERRIDDEN PER MODEL.
+#   helm template … --set benchmark=deepswe --set timeoutOverride=28800
+# Upstream's own leaderboard does NOT bound the agent on wall clock: every published
+# score was produced by Pier running mini-swe-agent, whose default limit is
+# `cost_limit = 3.0` USD per task with `step_limit = 0` (unlimited) — the 10800s in
+# task.toml is the Harbor sandbox's safety ceiling, not the evaluation protocol.
+# So a wall-clock cap is OUR constraint, and too small a value silently converts a
+# working agent into a reward-0: the launcher kills it (exit 124) and the verifier
+# grades a tree with no agent work.
+#
+# Measured wall clock per task on native amd64 (measured under the old 5400s
+# default, before the bump) (n=24 GLM / 10 gpt-5.5 / 9 sonnet /
+# 10 flash-lite), and the spend against upstream's $3 budget:
+#
+#   model                   median   p90    max    $/task   over $3?
+#   gpt-5.5                  12m     69m    69m    $2.23    no
+#   gemini-3.5-flash-lite    10m     48m    48m    $0.21    no
+#   claude-sonnet-5         220m    480m   480m    $2.25    no
+#   azure/FW-GLM-5.2        120m    454m   480m    $1.06    no  (max $1.76)
+#
+# RECOMMENDED OVERRIDES
+#   gpt-5.5, gemini-3.5-flash-lite   10800 (the default; p90 is well inside it)
+#   azure/FW-GLM-5.2                28800 (8h) — median 120m fits the default, but
+#     p90 is 454m and 7 of its 9 solves landed past 90 min. It is slow, not expensive:
+#     no task exceeded $1.76, so it stays well inside upstream's $3 budget even at
+#     8h. At the old 5400s default GLM scored ~2/24; at 28800s it scores 9/24.
+#   claude-sonnet-5                 28800 (8h) — median 220m, p90 at the ceiling.
+#
+# We deliberately do NOT enforce a cost cap: upstream's $3 is a property of
+# mini-swe-agent's loop, not of the task, and the agents here have no equivalent
+# knob. Cost is reported per run instead (the dashboard sums gen_ai.usage.cost),
+# so a run that would have breached $3 is visible after the fact.
+timeout: '10800'
+deadlineGrace: 1800
+# memory is 12Gi, a deliberate small step above task.toml's 8192 MiB, not a
+# measured size: at 8Gi, 2 of 113 tasks were OOM-killed for Muse-Spark-Open-NVFP4
+# (runs/deepswe/claude-code/Muse-Spark-Open-NVFP4/20261105-114658-facb:
+# pebble-durability-wait-apis, wazero-multi-module-snapshots) and 3 for
+# DeepSeek-V4.1-Flash-1017-staging (runs/deepswe/claude-code/rits--deepseek-ai--
+# DeepSeek-V4.1-Flash-1017-staging/20261021-160820-2af8: kea-atomic-signal-selectors,
+# prometheus-transactional-reload-status, scc-bounded-memory-spilling). Peak memory
+# is to be measured on the next run (#745).
+# Disk-backed /tmp (#821): Go writes its build temp dirs there, and a cold build
+# of a large repo (helm, kgateway) outgrows the default 1Gi in-memory /tmp. /tmp
+# now shares the 24Gi ephemeral-storage limit below; past it the pod is evicted.
+# compose.yaml matches by extending runner-base, which has no /tmp tmpfs.
+tmpVolume: disk
+resources:
+  requests:
+    cpu: 500m
+    memory: 512Mi
+    ephemeral-storage: 2Gi
+  limits:
+    cpu: '2'
+    memory: 12Gi
+    ephemeral-storage: 24Gi

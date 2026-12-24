@@ -11,12 +11,10 @@
 apiVersion: batch/v1
 kind: Job
 metadata:
-  # A dataset eval (datasetSize set) is named <benchmark>-<agent>; a single-task
-  # debug run keeps the task in the name so several can coexist. The task id is
-  # sanitized for the k8s object name only (labels below keep the real value) —
-  # per-task task ids may contain `_` (SWE-bench's sympy__sympy-24066), which
-  # RFC 1123 subdomain names forbid (benchmarks/RULES.md 24f).
-  name: {{ if $v.datasetSize }}{{ $v.benchmark }}-{{ $v.agent }}{{ else }}{{ $v.benchmark }}-{{ $v.agent }}-task-{{ $v.task | toString | replace "_" "-" }}{{ end }}{{ $v.nameSuffix }}
+  # The Helm release name is also the Job name. deploy/oc/run.sh builds that name
+  # with the shared safe/truncate algorithm in deploy/oc/_lib.sh, so delete/get,
+  # apply, and output paths all agree; labels below keep the real task id.
+  name: {{ include "eval.jobName" (dict "releaseName" .Release.Name) }}
   labels:
     {{- include "eval.labels" . | nindent 4 }}
 spec:
@@ -200,7 +198,13 @@ spec:
       volumes:
         - name: output
           {{- $v.outputVolume | default (dict "emptyDir" dict) | toYaml | nindent 10 }}
+        {{- if eq $v.tmpVolume "disk" }}
+        - { name: tmp,    emptyDir: {} }
+        {{- else if eq $v.tmpVolume "memory" }}
         - { name: tmp,    emptyDir: { medium: Memory, sizeLimit: 1Gi } }
+        {{- else }}
+        {{- fail (printf "tmpVolume must be memory or disk, got %q" $v.tmpVolume) }}
+        {{- end }}
         - { name: logs,   emptyDir: { medium: Memory, sizeLimit: 100Mi } }
         {{- if $v.verifier.enabled }}
         # Disk-backed, not Memory: artifacts tarred through here (test fixtures,

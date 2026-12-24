@@ -55,7 +55,7 @@ on:
         # body re-applies this lineup for non-dispatch runs (keep the two in sync).
         default: "claude-code codex gemini-cli openclaw zerostack opencode pi"
       include_per_task:
-        description: "Also build per-task benchmark images (terminal-bench, skills-bench, swe-bench)"
+        description: "Also build per-task benchmark images (terminal-bench, skills-bench, deepswe, swe-bench)"
         type: boolean
         default: true
       include_standalone:
@@ -238,13 +238,13 @@ jobs:
             | jq -Rsc 'split("\n")|map(select(length>0))')
 
           # ── per-task bases: {b,task,kind} for every per-task benchmark ──
-          # kind=script -> build.sh (podman two-step upstream build; tasks from the
+          # kind=script -> build.sh (docker two-step upstream build; tasks from the
           # pinned GitHub tree). kind=bake -> docker buildx bake (swe-bench: FROM
           # the Epoch per-task base + EVAL_TASK_ID; tasks from the in-repo tasks.txt).
           pertask='[]'
           if [ "$INCLUDE_PER_TASK" = "true" ]; then
             acc='[]'
-            for B in terminal-bench skills-bench; do
+            for B in terminal-bench skills-bench deepswe; do
               bs="containers/benchmarks/$B/build.sh"; [ -f "$bs" ] || continue
               repo=$(grep -oE 'github\.com/[A-Za-z0-9_./-]+' "$bs" | head -1 | sed -E 's#github\.com/##; s#\.git$##')
               ref=$(grep -oE '[0-9a-f]{40}' "$bs" | head -1)
@@ -377,8 +377,9 @@ jobs:
             "${ACT[@]}"
 
   # ── per-task base images — sharded; each job builds a chunk of (b,task) ───
-  # Two mechanics in one job: kind=script (build.sh via podman, chained through
-  # the local store) and kind=bake (swe-bench via buildx FROM the Epoch base).
+  # Two mechanics in one job: kind=script (build.sh via docker build, chained
+  # through the local store) and kind=bake (swe-bench via buildx FROM the Epoch
+  # base). Both inspect/push with docker: the image lands in docker's store.
   # >256 (b,task) pairs are sharded; one item failing only fails its own ref.
   per-task:
     needs: [bases, enumerate]
@@ -399,15 +400,11 @@ jobs:
     steps:
       - uses: actions/checkout@v6.0.3
       - uses: docker/setup-buildx-action@v4   # kind=bake (swe-bench)
-      - name: Ensure podman                    # kind=script (build.sh)
-        run: command -v podman >/dev/null || { sudo apt-get update && sudo apt-get install -y podman; }
       - uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Log in to GHCR (podman)
-        run: echo "${{ secrets.GITHUB_TOKEN }}" | podman login ghcr.io -u "${{ github.actor }}" --password-stdin
       - name: Build + push per-task shard ${{ matrix.shard.idx }} (${{ matrix.arch }})
         env:
           ITEMS: ${{ toJson(matrix.shard.items) }}
@@ -422,9 +419,23 @@ jobs:
           # (matches the CLI's naming::benchmark_task_image).
           # retry rides out transient HF rate-limiting (swe-bench fetches task
           # metadata from HF) + registry blips; jittered backoff de-syncs the shard.
+          # Capture the output so deterministic registry failures can fail at once.
           retry() {
-            local n=0 max="${BUILD_RETRIES:-4}"
-            until "$@"; do
+            local n=0 max="${BUILD_RETRIES:-4}" out st
+            while :; do
+              out="$(mktemp)"
+              "$@" 2>&1 | tee "$out"; st=${PIPESTATUS[0]}
+              [ "$st" -eq 0 ] && { rm -f "$out"; return 0; }
+              # Only match deterministic causes with narrow shapes. BuildKit's
+              # broad source-metadata prefix and `: not found` can appear in
+              # transient failures or ordinary RUN-step output, so those remain
+              # retryable. ECR's anonymous data cap is spent for this runner's IP
+              # until the month turns, so it cannot recover within this job.
+              if grep -qE 'MANIFEST_UNKNOWN|manifest unknown|manifest .* not found|Data limit exceeded|upstream base changed:|has no digest in bases.tsv|exec format error' "$out"; then
+                echo "::error::not retrying: $(grep -m1 -E 'MANIFEST_UNKNOWN|manifest unknown|manifest .* not found|Data limit exceeded|upstream base changed: [^ ]+|[^ ]+ has no digest in bases.tsv|exec format error' "$out")"
+                rm -f "$out"; return 1
+              fi
+              rm -f "$out"
               n=$((n+1)); [ "$n" -ge "$max" ] && return 1
               echo "::warning::attempt $n/$max failed; backing off"; sleep $(( n*30 + (RANDOM % 30) ))
             done
@@ -435,6 +446,15 @@ jobs:
             tid=$(printf '%s' "$TASK" | tr '[:upper:]' '[:lower:]')
             ref="${REGISTRY}/benchmarks/${B}-${tid}:${TAG}"
             cache="${REGISTRY}/buildcache/${B}-${tid}-${ARCH}"
+            # Script-based per-task images may be architecture-pinned by their
+            # upstream (deepswe is linux/amd64-only). Read the Dockerfile label
+            # before invoking build.sh so an arm64 runner skips the task instead
+            # of paying for a build that can only fail with an exec-format error.
+            platforms=$(sed -n 's/^LABEL eval.platforms="\(.*\)"$/\1/p' "containers/benchmarks/$B/Dockerfile")
+            if [[ -n "$platforms" && ",$platforms," != *",linux/$ARCH,"* ]]; then
+              echo "::notice::skip $B/$TASK on $ARCH (supports $platforms)"
+              continue
+            fi
             if [ "${{ inputs.skip_published }}" = "true" ] && docker buildx imagetools inspect "$ref" >/dev/null 2>&1; then echo "skip-published: $ref"; continue; fi
             if [ "$DRY" = "true" ]; then echo "dry-run: $ref ($KIND)"; continue; fi
             # Per-task build-input hash (delivery/RULES.md rule 12): the raw
@@ -447,10 +467,10 @@ jobs:
               # It builds native (per-arch); push only if the built arch matches this
               # runner — a task whose upstream pins a different arch is skipped so the
               # merge keeps it single-arch (never a mislabeled :TAG-<arch>).
-              if EVAL_INPUT_HASH="$H" retry bash "containers/benchmarks/$B/build.sh" "$ref" "$TASK"; then
-                built=$(podman image inspect "$ref" --format '{{.Architecture}}' 2>/dev/null || echo unknown)
+              if EVAL_BASE_MIRROR="${REGISTRY}/mirror" EVAL_INPUT_HASH="$H" retry bash "containers/benchmarks/$B/build.sh" "$ref" "$TASK"; then
+                built=$(docker image inspect "$ref" --format '{{.Architecture}}' 2>/dev/null || echo unknown)
                 if [ "$built" = "$ARCH" ]; then
-                  retry podman push "$ref" || { echo "::error::push failed: $ref"; fails=$((fails+1)); }
+                  retry docker push "$ref" || { echo "::error::push failed: $ref"; fails=$((fails+1)); }
                 else
                   echo "::warning::$ref built $built != $ARCH (upstream arch-pinned) — skipping push; merge keeps it single-arch"
                 fi

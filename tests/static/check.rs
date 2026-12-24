@@ -197,6 +197,101 @@ fn extract_count_before(text: &str, suffix: &str) -> Option<u32> {
     None
 }
 
+/// A preset is mergeOverwrite'd ON TOP of .Values, so `--set timeout=` loses to any
+/// benchmark that pins one — the override renders as applied but the Job keeps the
+/// preset value, which silently runs an agent on the wrong budget. `timeoutOverride`
+/// is the escape hatch; this pins the three pieces that make it work so a refactor
+/// cannot quietly drop it.
+#[test]
+fn timeout_override_beats_a_preset() {
+    let read =
+        |p: &str| fs::read_to_string(repo_root().join(p)).unwrap_or_else(|_| panic!("missing {p}"));
+    let helpers = read("containers/benchmarks/_chart/templates/_helpers.tpl");
+    assert!(
+        helpers.contains("timeoutOverride"),
+        "_helpers.tpl eval.values must honour timeoutOverride — without it a preset's \
+         timeout cannot be overridden per run"
+    );
+    assert!(
+        read("containers/benchmarks/_chart/values.yaml").contains("timeoutOverride: \"\""),
+        "_chart/values.yaml must ship `timeoutOverride: \"\"` — empty default, preset applies"
+    );
+    // The comment inside eval.values must be trimmed: that define's output is parsed
+    // as YAML by its callers, so an untrimmed {{/* … */}} injects a blank line and
+    // breaks `helm lint` (observed).
+    assert!(
+        !helpers.contains("{{/* `timeout` is the one preset key"),
+        "the timeoutOverride comment must use {{- /* … */ -}}; an untrimmed comment in \
+         eval.values emits a newline into YAML the callers parse"
+    );
+    // Preset documentation must teach the override that actually wins. A preset is
+    // merged over plain `timeout`, so recommending `--set timeout=` silently keeps
+    // the preset budget and can turn a valid long run into exit-124/reward-0.
+    let deepswe = read("containers/benchmarks/_chart/presets/deepswe.yaml");
+    assert!(
+        deepswe.contains("--set timeoutOverride=28800"),
+        "DeepSWE's preset example must use timeoutOverride, not the ignored timeout key"
+    );
+    assert!(
+        !deepswe.contains("--set timeout=28800"),
+        "DeepSWE's preset example must not recommend plain timeout, which the preset overwrites"
+    );
+
+    eprintln!("✓ timeoutOverride: helper, default, and DeepSWE example agree");
+}
+
+/// DeepSWE grades in the agent container, so `/logs` may contain files written by
+/// the agent. The grader must discard those before creating its verifier outputs;
+/// otherwise a stale `reward.json` survives a verifier crash and is copied into
+/// `reward.txt` as a pass.
+#[test]
+fn deepswe_grader_discards_agent_controlled_logs() {
+    let grade = fs::read_to_string(repo_root().join("containers/benchmarks/deepswe/grade.sh"))
+        .expect("read containers/benchmarks/deepswe/grade.sh");
+    let clear = grade
+        .find("rm -rf /logs/verifier /logs/artifacts")
+        .expect("DeepSWE grader must remove stale verifier/artifact directories");
+    let create = grade
+        .find("mkdir -p /logs/verifier /logs/artifacts")
+        .expect("DeepSWE grader must recreate verifier/artifact directories");
+    assert!(
+        clear < create,
+        "DeepSWE grader must clear /logs/verifier and /logs/artifacts before recreating them"
+    );
+    eprintln!("✓ DeepSWE grader discards agent-controlled verifier outputs");
+}
+
+/// OpenShift lifecycle commands and the output path must all use the same Job
+/// name. The chart deliberately renders `metadata.name` from the Helm release
+/// name, while run.sh constructs that release name with the one shared shell
+/// algorithm. test.sh reuses the same function for its result path.
+#[test]
+fn openshift_job_name_is_single_sourced() {
+    let read =
+        |p: &str| fs::read_to_string(repo_root().join(p)).unwrap_or_else(|_| panic!("missing {p}"));
+    let job = read("containers/benchmarks/_chart/templates/job.yaml");
+    assert!(
+        job.contains(r#"name: {{ include "eval.jobName" (dict "releaseName" .Release.Name) }}"#),
+        "the chart Job name must be the Helm release name"
+    );
+    assert!(
+        read("containers/benchmarks/_chart/templates/_helpers.tpl")
+            .contains("{{- .releaseName -}}"),
+        "eval.jobName must render the release name, not a second hash algorithm"
+    );
+    assert!(
+        read("deploy/oc/_lib.sh").contains("eval_job_name()"),
+        "the OpenShift scripts must share eval_job_name"
+    );
+    for script in ["deploy/oc/run.sh", "deploy/oc/test.sh"] {
+        assert!(
+            read(script).contains("eval_job_name "),
+            "{script} must use the shared eval_job_name function"
+        );
+    }
+    eprintln!("✓ OpenShift release, Job, and output paths use one name");
+}
+
 #[test]
 fn count_reconciliation() {
     let claims = readme_counts();
@@ -261,36 +356,27 @@ fn fixture_benchmarks() -> Vec<String> {
     let Ok(entries) = fs::read_dir(repo_root().join("tests/run/replay/fixtures")) else {
         return out;
     };
+    // Filename convention: <benchmark>-<task-id>-<agent>.traces.jsonl (rule 5,
+    // tests/run/replay/RULES.md). Task ids are free-form and may themselves
+    // contain "-<digits>-" (e.g. hwe-bench's "lowrisc__ibex-2232"), so the
+    // benchmark name can't be recovered from the filename alone — match it
+    // against the known benchmark directories instead, picking the longest
+    // one that prefixes the stem.
+    let known: Vec<String> = sibling_dirs("benchmarks")
+        .into_iter()
+        .map(|(n, _)| n)
+        .collect();
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().to_string();
         if !name.ends_with(".traces.jsonl") {
             continue;
         }
-        // Filename convention: <benchmark>-<task>-<agent>.traces.jsonl
-        // The benchmark name is everything before the first "-<digit>-"
-        // (task ids are typically "0", "1", ...). Fall back to everything
-        // before the last "-" pair if that doesn't match.
         let stem = name.trim_end_matches(".traces.jsonl");
-        // Find "<benchmark>-<task>-<agent>" by scanning for "-\d+-" first.
-        let bench = stem
-            .find('-')
-            .and_then(|_| {
-                // Greedy: take the longest prefix such that the remainder
-                // starts with "<digit>-<agent>"
-                let mut best = None;
-                for (i, c) in stem.char_indices() {
-                    if c != '-' {
-                        continue;
-                    }
-                    let rest = &stem[i + 1..];
-                    let after_digit: String =
-                        rest.chars().take_while(|c| c.is_ascii_digit()).collect();
-                    if !after_digit.is_empty() && rest[after_digit.len()..].starts_with('-') {
-                        best = Some(stem[..i].to_string());
-                    }
-                }
-                best
-            })
+        let bench = known
+            .iter()
+            .filter(|b| stem.starts_with(b.as_str()) && stem[b.len()..].starts_with('-'))
+            .max_by_key(|b| b.len())
+            .cloned()
             .unwrap_or_else(|| stem.to_string());
         out.push(bench);
     }
@@ -917,6 +1003,77 @@ fn build_scripts_use_docker_not_podman() {
     eprintln!(
         "✓ no podman invocations in {} container shell scripts",
         scripts.len()
+    );
+}
+
+/// The per-task release job must inspect and push with the engine `build.sh`
+/// builds with (#522). `build.sh` uses `docker build` (rule 6c; guarded above),
+/// so the image lands in docker's store; a `podman image inspect` there returns
+/// nothing, the arch-pinned skip fires for every ref, and no per-task image is
+/// ever pushed — the catch-up on `main` never converges.
+#[test]
+fn the_per_task_job_pushes_with_the_engine_build_sh_builds_with() {
+    let wf = fs::read_to_string(repo_root().join(".github/workflows/release-images.yml"))
+        .expect("read .github/workflows/release-images.yml");
+    let job = wf
+        .split("\n  per-task:\n")
+        .nth(1)
+        .and_then(|s| s.split("\n  merge:").next())
+        .expect("no `per-task` job in release-images.yml");
+    let commands: Vec<&str> = job
+        .lines()
+        .filter(|l| !l.trim_start().starts_with('#'))
+        .collect();
+    assert!(
+        !commands.iter().any(|l| l.contains("podman")),
+        "the per-task job must not touch podman: build.sh builds with `docker build`, \
+         and an image in docker's store is invisible to podman"
+    );
+    assert!(
+        job.contains("docker image inspect \"$ref\" --format '{{.Architecture}}'")
+            && job.contains("retry docker push \"$ref\""),
+        "the per-task job must read the built arch and push with docker — the \
+         engine build.sh builds with"
+    );
+    assert!(
+        job.contains("eval.platforms") && job.contains("linux/$ARCH"),
+        "the per-task job must honour a benchmark's eval.platforms label before \
+         building on each arch matrix leg"
+    );
+    assert!(
+        !commands
+            .iter()
+            .any(|l| l.contains("failed to resolve source metadata")),
+        "do not fail-fast on BuildKit's broad source-metadata prefix: transient \
+         registry 429/5xx/EOF errors use it too"
+    );
+    assert!(
+        !commands.iter().any(|l| l.contains(": not found")),
+        "do not fail-fast on the broad `: not found` suffix; RUN steps can echo it for \
+         ordinary missing commands"
+    );
+    assert!(
+        commands.iter().any(|l| l.contains("Data limit exceeded")),
+        "ECR's anonymous data limit is spent for the runner IP until the month turns, so it must fail fast"
+    );
+    assert!(
+        commands
+            .iter()
+            .any(|l| l.contains("manifest .* not found") && l.contains("MANIFEST_UNKNOWN")),
+        "missing registry manifests must be matched by narrow shapes, not broad text"
+    );
+    assert!(
+        commands.iter().any(|l| l.contains("exec format error")),
+        "architecture exec-format errors are deterministic and must not be retried"
+    );
+    let deepswe_build =
+        fs::read_to_string(repo_root().join("containers/benchmarks/deepswe/build.sh"))
+            .expect("read containers/benchmarks/deepswe/build.sh");
+    assert!(
+        deepswe_build.lines().any(|l| l
+            .trim_start()
+            .starts_with("docker build --load --platform linux/amd64 -t \"${IMAGE}\"")),
+        "DeepSWE's script build command must explicitly load its result for docker image inspect/push"
     );
 }
 

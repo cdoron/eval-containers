@@ -1,18 +1,65 @@
 {
-  "appworld-659-opencode-advisory.traces.jsonl": {
-    "model": "aws/claude-opus-4-8",
-    "model_version": "claude-opus-4-8",
-    "agent_version": "1.4.3",
-    "benchmark_data_revision": "refs/convert/parquet",
-    "captured_at": "2026-08-23T12:17:01Z",
-    "release_tag": "unreleased-pr-6",
-    "source_commit": "2ce4a56c3ed08b4e46e194efbf817e001e0aeb75",
-    "capture_kind": "out-of-band-pr",
-    "findings": [
-      "yellow: token_runaway",
-      "yellow: high_turn_count",
-      "yellow: retry_storm",
-      "yellow: fetch_required_but_no_tool_calls"
-    ]
+  "$comment": [
+    "Provenance for recorded replay fixtures (tests/run/replay/RULES.md rule 6).",
+    "One entry per fixture, keyed by its filename stem. Rule 6 requires the model",
+    "name and version, the agent version, the benchmark data_revision, the capture",
+    "timestamp, and the release tag of the sweep that produced it.",
+    "",
+    "Fixtures captured out-of-band under rule 9 are recorded here with their",
+    "capture method and provenance. Older fixtures without an entry are tracked",
+    "separately; rule 6 calls an entry-less fixture drift."
+  ],
+  "fixtures": {
+    "appworld-659-opencode-advisory": {
+      "benchmark": "appworld",
+      "task_id": "659",
+      "agent": "opencode-advisory",
+      "agent_version": "1.4.3",
+      "model": "aws/claude-opus-4-8",
+      "model_version": "claude-opus-4-8",
+      "gateway": "bifrost",
+      "benchmark_data_revision": "refs/convert/parquet",
+      "captured_at": "2026-08-23T12:17:01Z",
+      "release_tag": "unreleased-pr-6",
+      "capture_method": "out-of-band (RULES.md rule 9)",
+      "source_commit": "2ce4a56c3ed08b4e46e194efbf817e001e0aeb75",
+      "findings": [
+        "yellow: token_runaway",
+        "yellow: high_turn_count",
+        "yellow: retry_storm",
+        "yellow: fetch_required_but_no_tool_calls"
+      ]
+    },
+    "deepswe-csstree-shorthand-expansion-compression-opencode": {
+      "benchmark": "deepswe",
+      "task_id": "csstree-shorthand-expansion-compression",
+      "agent": "opencode",
+      "agent_version": "1.4.3",
+      "model": "gpt-5.5",
+      "gateway": "bifrost",
+      "benchmark_data_revision": "435ee89ec2f2e2289f33b0da4f992f0b7b7266b9",
+      "captured_at": "2026-09-10T11:05:02Z",
+      "release_tag": null,
+      "capture_method": "out-of-band (RULES.md rule 9)",
+      "platform": "linux/amd64",
+      "reward": 1,
+      "passed": true,
+      "notes": [
+        "Captured on the OpenShift cluster c111-e-us-east (native amd64).",
+        "Captured at 435ee89e, before the build pin moved to 0b9fabbb.",
+        "The GitHub compare 435ee89e...0b9fabbb contains one commit that changes",
+        "only each task.toml's agent timeout from 5400 to 10800 (and the derived",
+        "dataset.toml digests); this task's instruction, base image, tests, and",
+        "solution are unchanged, so the trajectory remains representative.",
+        "DeepSWE's upstream per-task bases are amd64-only single manifests,",
+        "so this fixture cannot be re-recorded or replayed on arm64.",
+        "release_tag is null because the capture was out-of-band between",
+        "release cycles, which is what rule 9 permits.",
+        "Recorded with OPENCODE_DISABLE_AUTOCOMPACT=1: opencode's",
+        "auto-compaction silently summarizes context mid-run, which would",
+        "make the recorded turn sequence a summary rather than the real",
+        "trajectory."
+      ]
+    }
   }
 }
