@@ -11,13 +11,10 @@
 apiVersion: batch/v1
 kind: Job
 metadata:
-  # A dataset eval (datasetSize set) is named <benchmark>-<agent>; a single-task
-  # debug run keeps the task in the name so several can coexist. The task id is
-  # sanitized for the k8s object name only (labels below keep the real value) —
-  # per-task task ids may contain `_` (SWE-bench's sympy__sympy-24066), which
-  # RFC 1123 subdomain names forbid. Long task ids are hashed into the DNS-name
-  # limit while retaining a readable prefix (benchmarks/RULES.md 24f).
-  name: {{ include "eval.jobName" $v }}
+  # The Helm release name is also the Job name. deploy/oc/run.sh builds that name
+  # with the shared safe/truncate algorithm in deploy/oc/_lib.sh, so delete/get,
+  # apply, and output paths all agree; labels below keep the real task id.
+  name: {{ include "eval.jobName" (dict "releaseName" .Release.Name) }}
   labels:
     {{- include "eval.labels" . | nindent 4 }}
 spec:

@@ -112,32 +112,13 @@ elif ! $DRY_RUN; then
   [[ "$ENV_LABEL" == "per-task" ]] && PER_TASK=true
 fi
 
-if [[ -n "$DATASET" ]]; then JOB="${BENCHMARK}-${AGENT}${SUFFIX}"; SUB="${RESULT_PREFIX}/${BENCHMARK}/${AGENT}/${MODEL}";
+if [[ -n "$DATASET" ]]; then
+  JOB="$(eval_job_name "$BENCHMARK" "$AGENT" "" true "$SUFFIX")"
+  SUB="${RESULT_PREFIX}/${BENCHMARK}/${AGENT}/${MODEL}"
 else
-  # $JOB doubles as the Helm release name (positional arg to `helm template`),
-  # which Helm validates as a DNS-1123-ish label before the chart even
-  # renders — a raw per-task task id with `_` (SWE-bench's
-  # sympy__sympy-24066) fails that check outright, independent of the
-  # chart's own metadata.name sanitization. SUB keeps the real $TASK (the PVC
-  # output path); only $JOB is sanitized.
-  #
-  # SWE-bench task ids are "<org>__<repo>-<n>"; when org==repo (django,
-  # sympy, scikit-learn, ...) a plain tr '_' '-' doubles the name
-  # (scikit-learn--scikit-learn-9288) and the full $JOB can exceed Helm's
-  # 53-char release-name cap. Collapse that exact redundancy — org==repo is
-  # the only case this fires on, so no information is lost.
-  ORG_PART="${TASK%%__*}"; REST_PART="${TASK#*__}"
-  if [[ "$REST_PART" == "$ORG_PART"-* ]]; then
-    SAFE_TASK="${ORG_PART}-${REST_PART#"$ORG_PART"-}"
-  else
-    SAFE_TASK="$(echo "$TASK" | tr '_' '-')"
-  fi
-  JOB="${BENCHMARK}-${AGENT}-task-${SAFE_TASK}${SUFFIX}"
-  if [[ "${#JOB}" -gt 53 ]]; then
-    JOB_HASH="$(printf '%s' "$JOB" | cksum | awk '{printf "%08x", $1}')"
-    JOB_PREFIX_LEN=$((53 - 1 - ${#JOB_HASH}))
-    JOB="${JOB:0:$JOB_PREFIX_LEN}-${JOB_HASH}"
-  fi
+  # $JOB is both the Helm release name and, by contract with _helpers.tpl, the
+  # rendered Job name. SUB keeps the real $TASK in the PVC output path.
+  JOB="$(eval_job_name "$BENCHMARK" "$AGENT" "$TASK" false "$SUFFIX")"
   SUB="${RESULT_PREFIX}/${BENCHMARK}/${AGENT}/${MODEL}/${TASK}/${JOB}"
 fi
 

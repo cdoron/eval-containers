@@ -46,6 +46,11 @@
       "passed": true,
       "notes": [
         "Captured on the OpenShift cluster c111-e-us-east (native amd64).",
+        "Captured at 435ee89e, before the build pin moved to 0b9fabbb.",
+        "The GitHub compare 435ee89e...0b9fabbb contains one commit that changes",
+        "only each task.toml's agent timeout from 5400 to 10800 (and the derived",
+        "dataset.toml digests); this task's instruction, base image, tests, and",
+        "solution are unchanged, so the trajectory remains representative.",
         "DeepSWE's upstream per-task bases are amd64-only single manifests,",
         "so this fixture cannot be re-recorded or replayed on arm64.",
         "release_tag is null because the capture was out-of-band between",

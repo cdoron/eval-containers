@@ -26,8 +26,8 @@ esac; done
 pass() { echo "[test] PASS: $*"; }
 fail() { echo "[test] FAIL: $*" >&2; exit 1; }
 
-# Isolated run: job <b>-<a>-task-<t><suffix>, results under runs<suffix>/.
-JOB="${BENCHMARK}-${AGENT}-task-${TASK}${SUFFIX}"
+# Isolated run: the shared release/Job-name algorithm, results under runs<suffix>/.
+JOB="$(eval_job_name "$BENCHMARK" "$AGENT" "$TASK" false "$SUFFIX")"
 RESULT="/data/runs${SUFFIX}/${BENCHMARK}/${AGENT}/${MODEL}/${TASK}/${JOB}"
 read_file() { oc exec eval-reader -n "$NAMESPACE" -- cat "$1" 2>/dev/null || true; }
 

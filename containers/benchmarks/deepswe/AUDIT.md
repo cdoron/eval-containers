@@ -76,7 +76,7 @@ subset on native amd64.
    `model.patch` in a pristine container. This repo's three-phase flow grades in
    the same container after the agent (rule 12) — the same deviation swe-bench
    documents. `grade.sh` preserves the precondition that matters by running the
-   task's `[[verifier.collect]]` diff, then `git reset --hard base_commit` +
+   task's `[[verifier.collect]]` diff, then `git read-tree --reset -u base_commit` +
    `git clean -fd` before `grader.py prepare` re-applies the patch. **Without
    that reset a correct solution scores 0** with `apply_failed=1`: `prepare` only
    resets files the patch *modifies*, so a patch that *adds* a file fails to
@@ -84,10 +84,14 @@ subset on native amd64.
    `fastapi-implicit-head-options`, which adds `fastapi/middleware/methods.py`).
    `git clean` deliberately omits `-x`: ignored files are the installed
    dependencies (e.g. `node_modules`) and there is no network to reinstall them.
-2. **Agent work is auto-committed before collect.** Upstream's collect diffs
-   `base..HEAD`, which assumes the agent committed. `grade.sh` stages and commits
-   any dirty tree first, so an uncommitted-but-correct fix is not scored 0 for a
-   bookkeeping reason.
+2. **Agent work is staged in a temporary index before collect.** Upstream's
+   collect diffs `base..HEAD`, which assumes the agent committed. `grade.sh`
+   reads `base_commit` into a root-owned temporary index, stages the current
+   work tree, and diffs that index, so an uncommitted-but-correct fix is not
+   scored 0 for a bookkeeping reason. This also avoids committing (and therefore
+   running hooks) in the agent-writable `/app/.git`; local Git config is replaced
+   with a minimal trusted copy, global/system config are disabled, and hooks,
+   fsmonitor, pager, and attribute-selected filter/diff/merge drivers are off.
 3. **Verifier transcript written outside `/logs/verifier`.** Upstream's `test.sh`
    globs `/logs/verifier/*.log` to echo raw suite output, so logging our own
    transcript there makes it read the file it is writing — `grader.py grade` is

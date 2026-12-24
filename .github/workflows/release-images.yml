@@ -426,13 +426,14 @@ jobs:
               out="$(mktemp)"
               "$@" 2>&1 | tee "$out"; st=${PIPESTATUS[0]}
               [ "$st" -eq 0 ] && { rm -f "$out"; return 0; }
-              # An input the registry does not have will not appear on the next attempt,
-              # nor will a base upstream re-pushed or one bases.tsv does not pin (deepswe
-              # build.sh), or ECR Public's anonymous data cap, spent for this runner's IP
-              # until the month turns (#840): fail now rather than spend three back-offs
-              # (~4 min).
-              if grep -qE 'failed to resolve source metadata|MANIFEST_UNKNOWN|: not found|upstream base changed|has no digest in bases.tsv|Data limit exceeded' "$out"; then
-                echo "::error::not retrying: $(grep -oE 'failed to resolve source metadata for [^ ]+|upstream base changed: [^ ]+|[^ ]+ has no digest in bases.tsv|Data limit exceeded' "$out" | head -1)"
+              # An input the registry definitely does not have, a re-pushed base, a
+              # missing bases.tsv pin, ECR Public's spent anonymous cap (#840), or an
+              # architecture mismatch will not improve on retry: fail now rather than
+              # spend three back-offs (~4 min). Do NOT match BuildKit's broader
+              # "failed to resolve source metadata" prefix — transient 429/5xx/EOF
+              # errors use it too.
+              if grep -qE 'MANIFEST_UNKNOWN|: not found|upstream base changed|has no digest in bases.tsv|Data limit exceeded|exec format error' "$out"; then
+                echo "::error::not retrying: $(grep -m1 -E 'MANIFEST_UNKNOWN|: not found|upstream base changed: [^ ]+|[^ ]+ has no digest in bases.tsv|Data limit exceeded|exec format error' "$out")"
                 rm -f "$out"; return 1
               fi
               rm -f "$out"
@@ -446,6 +447,15 @@ jobs:
             tid=$(printf '%s' "$TASK" | tr '[:upper:]' '[:lower:]')
             ref="${REGISTRY}/benchmarks/${B}-${tid}:${TAG}"
             cache="${REGISTRY}/buildcache/${B}-${tid}-${ARCH}"
+            # Script-based per-task images may be architecture-pinned by their
+            # upstream (deepswe is linux/amd64-only). Read the Dockerfile label
+            # before invoking build.sh so an arm64 runner skips the task instead
+            # of paying for a build that can only fail with an exec-format error.
+            platforms=$(sed -n 's/^LABEL eval.platforms="\(.*\)"$/\1/p' "containers/benchmarks/$B/Dockerfile")
+            if [[ -n "$platforms" && ",$platforms," != *",linux/$ARCH,"* ]]; then
+              echo "::notice::skip $B/$TASK on $ARCH (supports $platforms)"
+              continue
+            fi
             if [ "${{ inputs.skip_published }}" = "true" ] && docker buildx imagetools inspect "$ref" >/dev/null 2>&1; then echo "skip-published: $ref"; continue; fi
             if [ "$DRY" = "true" ]; then echo "dry-run: $ref ($KIND)"; continue; fi
             # Per-task build-input hash (delivery/RULES.md rule 12): the raw

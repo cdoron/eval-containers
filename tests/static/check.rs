@@ -228,6 +228,37 @@ fn timeout_override_beats_a_preset() {
     eprintln!("✓ timeoutOverride: helper honours it, values.yaml defaults empty, comment trimmed");
 }
 
+/// OpenShift lifecycle commands and the output path must all use the same Job
+/// name. The chart deliberately renders `metadata.name` from the Helm release
+/// name, while run.sh constructs that release name with the one shared shell
+/// algorithm. test.sh reuses the same function for its result path.
+#[test]
+fn openshift_job_name_is_single_sourced() {
+    let read =
+        |p: &str| fs::read_to_string(repo_root().join(p)).unwrap_or_else(|_| panic!("missing {p}"));
+    let job = read("containers/benchmarks/_chart/templates/job.yaml");
+    assert!(
+        job.contains(r#"name: {{ include "eval.jobName" (dict "releaseName" .Release.Name) }}"#),
+        "the chart Job name must be the Helm release name"
+    );
+    assert!(
+        read("containers/benchmarks/_chart/templates/_helpers.tpl")
+            .contains("{{- .releaseName -}}"),
+        "eval.jobName must render the release name, not a second hash algorithm"
+    );
+    assert!(
+        read("deploy/oc/_lib.sh").contains("eval_job_name()"),
+        "the OpenShift scripts must share eval_job_name"
+    );
+    for script in ["deploy/oc/run.sh", "deploy/oc/test.sh"] {
+        assert!(
+            read(script).contains("eval_job_name "),
+            "{script} must use the shared eval_job_name function"
+        );
+    }
+    eprintln!("✓ OpenShift release, Job, and output paths use one name");
+}
+
 #[test]
 fn count_reconciliation() {
     let claims = readme_counts();
@@ -970,6 +1001,22 @@ fn the_per_task_job_pushes_with_the_engine_build_sh_builds_with() {
             && job.contains("retry docker push \"$ref\""),
         "the per-task job must read the built arch and push with docker — the \
          engine build.sh builds with"
+    );
+    assert!(
+        job.contains("eval.platforms") && job.contains("linux/$ARCH"),
+        "the per-task job must honour a benchmark's eval.platforms label before \
+         building on each arch matrix leg"
+    );
+    assert!(
+        !commands
+            .iter()
+            .any(|l| l.contains("failed to resolve source metadata")),
+        "do not fail-fast on BuildKit's broad source-metadata prefix: transient \
+         registry 429/5xx/EOF errors use it too"
+    );
+    assert!(
+        commands.iter().any(|l| l.contains("exec format error")),
+        "architecture exec-format errors are deterministic and must not be retried"
     );
 }
 
