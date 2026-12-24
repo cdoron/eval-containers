@@ -422,9 +422,22 @@ jobs:
           # (matches the CLI's naming::benchmark_task_image).
           # retry rides out transient HF rate-limiting (swe-bench fetches task
           # metadata from HF) + registry blips; jittered backoff de-syncs the shard.
+          # Capture the output so deterministic registry failures can fail at once.
           retry() {
-            local n=0 max="${BUILD_RETRIES:-4}"
-            until "$@"; do
+            local n=0 max="${BUILD_RETRIES:-4}" out st
+            while :; do
+              out="$(mktemp)"
+              "$@" 2>&1 | tee "$out"; st=${PIPESTATUS[0]}
+              [ "$st" -eq 0 ] && { rm -f "$out"; return 0; }
+              # An input the registry does not have will not appear on the next attempt,
+              # nor will a base upstream re-pushed (build.sh: "upstream base changed")
+              # or ECR Public's anonymous data cap, spent for this runner's IP until
+              # the month turns: fail now rather than spend three back-offs (~4 min).
+              if grep -qE 'failed to resolve source metadata|MANIFEST_UNKNOWN|: not found|upstream base changed|Data limit exceeded' "$out"; then
+                echo "::error::not retrying: $(grep -oE 'failed to resolve source metadata for [^ ]+|upstream base changed: [^ ]+|Data limit exceeded' "$out" | head -1)"
+                rm -f "$out"; return 1
+              fi
+              rm -f "$out"
               n=$((n+1)); [ "$n" -ge "$max" ] && return 1
               echo "::warning::attempt $n/$max failed; backing off"; sleep $(( n*30 + (RANDOM % 30) ))
             done
@@ -447,7 +460,7 @@ jobs:
               # It builds native (per-arch); push only if the built arch matches this
               # runner — a task whose upstream pins a different arch is skipped so the
               # merge keeps it single-arch (never a mislabeled :TAG-<arch>).
-              if EVAL_INPUT_HASH="$H" retry bash "containers/benchmarks/$B/build.sh" "$ref" "$TASK"; then
+              if EVAL_BASE_MIRROR="${REGISTRY}/mirror" EVAL_INPUT_HASH="$H" retry bash "containers/benchmarks/$B/build.sh" "$ref" "$TASK"; then
                 built=$(podman image inspect "$ref" --format '{{.Architecture}}' 2>/dev/null || echo unknown)
                 if [ "$built" = "$ARCH" ]; then
                   retry podman push "$ref" || { echo "::error::push failed: $ref"; fails=$((fails+1)); }
