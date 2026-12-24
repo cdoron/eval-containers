@@ -224,8 +224,41 @@ fn timeout_override_beats_a_preset() {
         "the timeoutOverride comment must use {{- /* … */ -}}; an untrimmed comment in \
          eval.values emits a newline into YAML the callers parse"
     );
+    // Preset documentation must teach the override that actually wins. A preset is
+    // merged over plain `timeout`, so recommending `--set timeout=` silently keeps
+    // the preset budget and can turn a valid long run into exit-124/reward-0.
+    let deepswe = read("containers/benchmarks/_chart/presets/deepswe.yaml");
+    assert!(
+        deepswe.contains("--set timeoutOverride=28800"),
+        "DeepSWE's preset example must use timeoutOverride, not the ignored timeout key"
+    );
+    assert!(
+        !deepswe.contains("--set timeout=28800"),
+        "DeepSWE's preset example must not recommend plain timeout, which the preset overwrites"
+    );
 
-    eprintln!("✓ timeoutOverride: helper honours it, values.yaml defaults empty, comment trimmed");
+    eprintln!("✓ timeoutOverride: helper, default, and DeepSWE example agree");
+}
+
+/// DeepSWE grades in the agent container, so `/logs` may contain files written by
+/// the agent. The grader must discard those before creating its verifier outputs;
+/// otherwise a stale `reward.json` survives a verifier crash and is copied into
+/// `reward.txt` as a pass.
+#[test]
+fn deepswe_grader_discards_agent_controlled_logs() {
+    let grade = fs::read_to_string(repo_root().join("containers/benchmarks/deepswe/grade.sh"))
+        .expect("read containers/benchmarks/deepswe/grade.sh");
+    let clear = grade
+        .find("rm -rf /logs/verifier /logs/artifacts")
+        .expect("DeepSWE grader must remove stale verifier/artifact directories");
+    let create = grade
+        .find("mkdir -p /logs/verifier /logs/artifacts")
+        .expect("DeepSWE grader must recreate verifier/artifact directories");
+    assert!(
+        clear < create,
+        "DeepSWE grader must clear /logs/verifier and /logs/artifacts before recreating them"
+    );
+    eprintln!("✓ DeepSWE grader discards agent-controlled verifier outputs");
 }
 
 /// OpenShift lifecycle commands and the output path must all use the same Job
@@ -1015,8 +1048,29 @@ fn the_per_task_job_pushes_with_the_engine_build_sh_builds_with() {
          registry 429/5xx/EOF errors use it too"
     );
     assert!(
+        !commands.iter().any(|l| l.contains(": not found")),
+        "do not fail-fast on the broad `: not found` suffix; RUN steps can echo it for \
+         ordinary missing commands"
+    );
+    assert!(
+        !commands.iter().any(|l| l.contains("Data limit exceeded")),
+        "ECR's anonymous data limit can reset, so it must remain retryable"
+    );
+    assert!(
+        commands
+            .iter()
+            .any(|l| l.contains("manifest .* not found") && l.contains("MANIFEST_UNKNOWN")),
+        "missing registry manifests must be matched by narrow shapes, not broad text"
+    );
+    assert!(
         commands.iter().any(|l| l.contains("exec format error")),
         "architecture exec-format errors are deterministic and must not be retried"
+    );
+    assert!(
+        fs::read_to_string(repo_root().join("containers/benchmarks/deepswe/build.sh"))
+            .expect("read containers/benchmarks/deepswe/build.sh")
+            .contains("docker build --load"),
+        "DeepSWE's script build must explicitly load its result for docker image inspect/push"
     );
 }
 

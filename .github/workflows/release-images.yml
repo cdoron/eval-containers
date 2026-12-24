@@ -426,14 +426,12 @@ jobs:
               out="$(mktemp)"
               "$@" 2>&1 | tee "$out"; st=${PIPESTATUS[0]}
               [ "$st" -eq 0 ] && { rm -f "$out"; return 0; }
-              # An input the registry definitely does not have, a re-pushed base, a
-              # missing bases.tsv pin, ECR Public's spent anonymous cap (#840), or an
-              # architecture mismatch will not improve on retry: fail now rather than
-              # spend three back-offs (~4 min). Do NOT match BuildKit's broader
-              # "failed to resolve source metadata" prefix — transient 429/5xx/EOF
-              # errors use it too.
-              if grep -qE 'MANIFEST_UNKNOWN|: not found|upstream base changed|has no digest in bases.tsv|Data limit exceeded|exec format error' "$out"; then
-                echo "::error::not retrying: $(grep -m1 -E 'MANIFEST_UNKNOWN|: not found|upstream base changed: [^ ]+|[^ ]+ has no digest in bases.tsv|Data limit exceeded|exec format error' "$out")"
+              # Only match deterministic causes with narrow shapes. BuildKit's
+              # broad source-metadata prefix and `: not found` can appear in
+              # transient failures or ordinary RUN-step output, and ECR's anonymous
+              # data cap can reset, so those remain retryable.
+              if grep -qE 'MANIFEST_UNKNOWN|manifest unknown|manifest .* not found|upstream base changed:|has no digest in bases.tsv|exec format error' "$out"; then
+                echo "::error::not retrying: $(grep -m1 -E 'MANIFEST_UNKNOWN|manifest unknown|manifest .* not found|upstream base changed: [^ ]+|[^ ]+ has no digest in bases.tsv|exec format error' "$out")"
                 rm -f "$out"; return 1
               fi
               rm -f "$out"

@@ -14,7 +14,7 @@
 # Two steps:
 #   1. resolve the task's base image from tasks/<task>/task.toml, pinned to the
 #      digest in bases.tsv (and, in a release, copied to the fleet's registry)
-#   2. docker build the overlay Dockerfile FROM that digest
+#   2. docker build --load the overlay Dockerfile FROM that digest
 #
 # The upstream base is amd64-only, so --platform linux/amd64 is pinned here
 # (unlike terminal-bench, whose per-task envs build natively on either arch).
@@ -102,7 +102,7 @@ echo "[deepswe] base=${BASE}; overlaying the eval pipeline -> ${IMAGE}"
 # (grade.sh, entrypoint.sh) live here, so they arrive via a NAMED context —
 # `COPY --from=pipeline` — since the main context has no files of ours.
 # shellcheck disable=SC2086  # the hash is hex; empty expands to no arg
-docker build --platform linux/amd64 -t "${IMAGE}" \
+docker build --load --platform linux/amd64 -t "${IMAGE}" \
   ${EVAL_INPUT_HASH:+--label=eval.input-hash=${EVAL_INPUT_HASH}} \
   --build-arg "TASK_BASE=${BASE}" \
   --build-arg "EVAL_TASK_ID=${TASK}" \

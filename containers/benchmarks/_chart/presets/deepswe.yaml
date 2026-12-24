@@ -7,7 +7,7 @@
 #                                must match compose.yaml's deploy.resources.limits)
 #
 # TIMEOUT IS UPSTREAM'S 10800s (3 h) AND IS MEANT TO BE OVERRIDDEN PER MODEL.
-#   helm template … --set benchmark=deepswe --set timeout=28800
+#   helm template … --set benchmark=deepswe --set timeoutOverride=28800
 # Upstream's own leaderboard does NOT bound the agent on wall clock: every published
 # score was produced by Pier running mini-swe-agent, whose default limit is
 # `cost_limit = 3.0` USD per task with `step_limit = 0` (unlimited) — the 10800s in

@@ -17,6 +17,9 @@
 # own test.sh trap writes when the verifier itself breaks (rule 18 allows -1).
 set -uo pipefail
 
+# /logs is agent-writable. Remove any stale or forged verifier artifacts left
+# behind before creating the root-owned grader output directories.
+rm -rf /logs/verifier /logs/artifacts
 mkdir -p /logs/verifier /logs/artifacts
 
 BASE="$(python3 -c 'import json;print(json.load(open("/tests/config.json"))["base_commit"])' 2>/dev/null)"
