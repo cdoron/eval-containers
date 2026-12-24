@@ -1053,8 +1053,8 @@ fn the_per_task_job_pushes_with_the_engine_build_sh_builds_with() {
          ordinary missing commands"
     );
     assert!(
-        !commands.iter().any(|l| l.contains("Data limit exceeded")),
-        "ECR's anonymous data limit can reset, so it must remain retryable"
+        commands.iter().any(|l| l.contains("Data limit exceeded")),
+        "ECR's anonymous data limit is spent for the runner IP until the month turns, so it must fail fast"
     );
     assert!(
         commands
@@ -1066,11 +1066,14 @@ fn the_per_task_job_pushes_with_the_engine_build_sh_builds_with() {
         commands.iter().any(|l| l.contains("exec format error")),
         "architecture exec-format errors are deterministic and must not be retried"
     );
-    assert!(
+    let deepswe_build =
         fs::read_to_string(repo_root().join("containers/benchmarks/deepswe/build.sh"))
-            .expect("read containers/benchmarks/deepswe/build.sh")
-            .contains("docker build --load"),
-        "DeepSWE's script build must explicitly load its result for docker image inspect/push"
+            .expect("read containers/benchmarks/deepswe/build.sh");
+    assert!(
+        deepswe_build.lines().any(|l| l
+            .trim_start()
+            .starts_with("docker build --load --platform linux/amd64 -t \"${IMAGE}\"")),
+        "DeepSWE's script build command must explicitly load its result for docker image inspect/push"
     );
 }
 

@@ -428,10 +428,11 @@ jobs:
               [ "$st" -eq 0 ] && { rm -f "$out"; return 0; }
               # Only match deterministic causes with narrow shapes. BuildKit's
               # broad source-metadata prefix and `: not found` can appear in
-              # transient failures or ordinary RUN-step output, and ECR's anonymous
-              # data cap can reset, so those remain retryable.
-              if grep -qE 'MANIFEST_UNKNOWN|manifest unknown|manifest .* not found|upstream base changed:|has no digest in bases.tsv|exec format error' "$out"; then
-                echo "::error::not retrying: $(grep -m1 -E 'MANIFEST_UNKNOWN|manifest unknown|manifest .* not found|upstream base changed: [^ ]+|[^ ]+ has no digest in bases.tsv|exec format error' "$out")"
+              # transient failures or ordinary RUN-step output, so those remain
+              # retryable. ECR's anonymous data cap is spent for this runner's IP
+              # until the month turns, so it cannot recover within this job.
+              if grep -qE 'MANIFEST_UNKNOWN|manifest unknown|manifest .* not found|Data limit exceeded|upstream base changed:|has no digest in bases.tsv|exec format error' "$out"; then
+                echo "::error::not retrying: $(grep -m1 -E 'MANIFEST_UNKNOWN|manifest unknown|manifest .* not found|Data limit exceeded|upstream base changed: [^ ]+|[^ ]+ has no digest in bases.tsv|exec format error' "$out")"
                 rm -f "$out"; return 1
               fi
               rm -f "$out"
