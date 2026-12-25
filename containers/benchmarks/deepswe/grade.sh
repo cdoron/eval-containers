@@ -112,9 +112,16 @@ GIT_INDEX_FILE="$INDEX" "${GIT[@]}" diff --binary --cached "$BASE" \
 # installs dependencies into the work tree (node_modules for the TS/JS tasks,
 # build caches elsewhere) and they are gitignored, so -x would delete the very
 # toolchain the suites need and there is no network to reinstall it.
-GIT_INDEX_FILE="$INDEX" "${GIT[@]}" read-tree --reset -u "$BASE" \
+# This must reset the REAL repository (HEAD, index and work tree), not just the temporary
+# index: if the agent committed, HEAD still holds its commit, and grader.py's `prepare`
+# restores test.patch's files with `git checkout HEAD -- <file>`. A test file the agent
+# committed under the same name as a hidden test would then be restored from the agent's
+# commit and test.patch would die with "already exists in working directory" (-1).
+# Sanitized config/attributes above make this safe to run as root; the patch is already
+# collected, so moving the agent's branch is harmless.
+"${GIT[@]}" reset -q --hard "$BASE" \
   || { echo -1 > /logs/verifier/reward.txt; exit 8; }
-GIT_INDEX_FILE="$INDEX" "${GIT[@]}" clean -qfd \
+"${GIT[@]}" clean -qfd \
   || { echo -1 > /logs/verifier/reward.txt; exit 8; }
 rm -f "$INDEX"
 
