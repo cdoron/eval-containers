@@ -12,10 +12,28 @@ LABEL eval.agent.url="https://github.com/sst/opencode"
 LABEL eval.agent.version="${AGENT_VERSION}"
 ENV EVAL_AGENT=opencode
 RUN npm install -g opencode-ai@${AGENT_VERSION}
+# ripgrep: opencode's search tools run a system `rg` and, with none on PATH, download one from
+# GitHub on first use. Task pods without internet cannot, and the agent was seen to stall around
+# its first searches. Ship a static build with the agent and link it only where the base has no rg.
+ARG TARGETARCH
+ARG RIPGREP_VERSION=14.1.1
+RUN set -eu; \
+    case "${TARGETARCH:-amd64}" in \
+      amd64) rgt=x86_64-unknown-linux-musl ;; \
+      arm64) rgt=aarch64-unknown-linux-gnu ;; \
+      *) echo "unsupported TARGETARCH ${TARGETARCH}" >&2; exit 1 ;; \
+    esac; \
+    mkdir -p /opt/agent/rg /tmp/rg; \
+    curl -fsSL --retry 3 "https://github.com/BurntSushi/ripgrep/releases/download/${RIPGREP_VERSION}/ripgrep-${RIPGREP_VERSION}-${rgt}.tar.gz" -o /tmp/rg.tgz; \
+    tar -xzf /tmp/rg.tgz -C /tmp/rg --strip-components=1; \
+    install -m 0755 /tmp/rg/rg /opt/agent/rg/rg; \
+    rm -rf /tmp/rg /tmp/rg.tgz; \
+    /opt/agent/rg/rg --version | head -1
 RUN cat > /opt/agent/install.sh <<'I' && chmod +x /opt/agent/install.sh && echo "${AGENT_VERSION}" > /opt/agent/VERSION
 #!/bin/bash
 set -euo pipefail
 for b in node npm npx opencode; do [ -e /opt/agent/node/bin/$b ] && ln -sf /opt/agent/node/bin/$b /usr/local/bin/$b || true; done
+command -v rg >/dev/null 2>&1 || ln -sf /opt/agent/rg/rg /usr/local/bin/rg
 I
 
 RUN cat > /run.sh <<'E' && chmod +x /run.sh
@@ -62,6 +80,9 @@ export OPENAI_API_KEY="${OPENAI_API_KEY:-sk-proxy}"
 export ANTHROPIC_API_KEY="${ANTHROPIC_API_KEY:-sk-proxy}"
 export OPENCODE_DISABLE_AUTOUPDATE=1
 export OPENCODE_DISABLE_MODELS_FETCH=1
+# No run-time downloads: LSP servers auto-download on first touch of a file type, which task pods
+# without internet egress cannot do. (Previously only set for terminal-bench via the opt-in above.)
+export OPENCODE_DISABLE_LSP_DOWNLOAD=1
 # `--` ends option parsing. DeepSWE's ink-grid-box-layout instruction starts
 # with "- Update ..."; without it opencode-ai 1.4.3 treats the task prose as a
 # flag, prints usage, and exits 1 without running. Verified with 1.4.3: `run
