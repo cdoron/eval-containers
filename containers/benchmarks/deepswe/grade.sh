@@ -50,7 +50,22 @@ printf '%s\n' \
   '  bare = false' \
   '  logallrefupdates = true' \
   > .git/config
-export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null
+# Root-owned scratch dir, created AFTER the agent has finished. It holds the empty
+# git config files and the temporary index below.
+#   * NOT /dev/null for GIT_CONFIG_GLOBAL/SYSTEM: the verifier's grader.py runs
+#     `git config --global --add safe.directory`, and git writes a config by creating
+#     <file>.lock and rename(2)-ing it over <file>. With <file> = /dev/null that
+#     replaces the device node with a regular file wherever /dev is a plain tmpfs
+#     (CRI-O/OpenShift; Docker bind-mounts /dev/null, so the rename fails harmlessly
+#     there), after which every git call dies with "bad config line 1 in file
+#     /dev/null" and the task is scored -1.
+#   * NOT mktemp's default dir for the index: see the INDEX note below.
+GRADE_TMP="$(mktemp -d /var/tmp/grade.XXXXXX 2>/dev/null || mktemp -d)" \
+  || { echo -1 > /logs/verifier/reward.txt; exit 8; }
+chmod 700 "$GRADE_TMP"
+: > "$GRADE_TMP/gitconfig-global"; : > "$GRADE_TMP/gitconfig-system"
+export GIT_CONFIG_GLOBAL="$GRADE_TMP/gitconfig-global" GIT_CONFIG_SYSTEM="$GRADE_TMP/gitconfig-system"
+trap 'rm -rf "$GRADE_TMP"' EXIT
 sanitize_gitattributes() {
   local path="$1" tmp="${1}.eval-safe"
   if [[ -L "$path" ]]; then rm -f "$path"; return; fi
@@ -70,9 +85,14 @@ GIT=(git -c safe.directory=/app -c core.hooksPath=/dev/null \
 find . -maxdepth 2 \( -name 'qemu_*.core' -o -name 'core.[0-9]*' \) \
      -type f -delete 2>/dev/null || true
 
-INDEX="$(mktemp)"
-trap 'rm -f "$INDEX"' EXIT
-"${GIT[@]}" read-tree --index-output="$INDEX" "$BASE" \
+# The temporary index is a not-yet-existing file inside $GRADE_TMP and is populated with
+# plain `read-tree` under GIT_INDEX_FILE. Do NOT use `read-tree --index-output=<mktemp>`:
+# git writes <file>.lock next to the *original* index (/app/.git) and renames it onto
+# <file>, so <file> must be on the same filesystem as /app. Where /tmp is its own volume
+# (the chart's `tmpVolume: disk`, i.e. every Kubernetes run) that rename fails with
+# "unable to write new index file" and every task is scored -1.
+INDEX="$GRADE_TMP/index"
+GIT_INDEX_FILE="$INDEX" "${GIT[@]}" read-tree "$BASE" \
   || { echo -1 > /logs/verifier/reward.txt; exit 8; }
 GIT_INDEX_FILE="$INDEX" "${GIT[@]}" add -A \
   || { echo -1 > /logs/verifier/reward.txt; exit 8; }
@@ -97,7 +117,6 @@ GIT_INDEX_FILE="$INDEX" "${GIT[@]}" read-tree --reset -u "$BASE" \
 GIT_INDEX_FILE="$INDEX" "${GIT[@]}" clean -qfd \
   || { echo -1 > /logs/verifier/reward.txt; exit 8; }
 rm -f "$INDEX"
-trap - EXIT
 
 # ── 2. run upstream's verifier entrypoint ───────────────────────────────────
 # test.sh owns prepare -> suites -> grade and writes reward.json (or, via its own
