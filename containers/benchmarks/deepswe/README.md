@@ -40,8 +40,10 @@ Upstream's own verifier, run in-place by `/grade.sh`:
    `/logs/artifacts/model.patch` (the task's `[[verifier.collect]]` command).
    A temporary root-owned index stages the work tree, so uncommitted work still
    counts without running commit hooks from the agent-writable repository.
-2. **reset** — `git read-tree --reset -u base_commit` + `git clean -fd`, reproducing the
-   pristine tree upstream's separate verifier container would have.
+2. **reset** — `git reset --hard base_commit` + `git clean -fd` on the real
+   repository, restoring HEAD, the index and the work tree (even if the agent
+   committed) to the pristine tree upstream's separate verifier container would
+   have had.
 3. **verify** — `tests/test.sh`: `grader.py prepare` (re-apply `model.patch`, then
    the hidden `test.patch`), run the suites, `grader.py grade`.
 4. **bridge** — `reward.json.reward` → `/logs/verifier/reward.txt`.

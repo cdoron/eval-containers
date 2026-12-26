@@ -76,8 +76,10 @@ subset on native amd64.
    `model.patch` in a pristine container. This repo's three-phase flow grades in
    the same container after the agent (rule 12) — the same deviation swe-bench
    documents. `grade.sh` preserves the precondition that matters by running the
-   task's `[[verifier.collect]]` diff, then `git read-tree --reset -u base_commit` +
-   `git clean -fd` before `grader.py prepare` re-applies the patch. **Without
+   task's `[[verifier.collect]]` diff, then `git reset --hard base_commit` +
+   `git clean -fd` on the real repository (so HEAD, the index and the work tree are
+   all back at base, even if the agent committed) before `grader.py prepare`
+   re-applies the patch. **Without
    that reset a correct solution scores 0** with `apply_failed=1`: `prepare` only
    resets files the patch *modifies*, so a patch that *adds* a file fails to
    re-apply with "already exists in working directory" (observed on
