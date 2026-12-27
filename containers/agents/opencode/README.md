@@ -19,6 +19,18 @@ opencode is SST's open-source terminal coding agent. It supports arbitrary provi
 
 The entrypoint writes `~/.config/opencode/opencode.json` with a `eval-containers` provider (`baseURL: $OPENAI_BASE_URL/v1`), allow-listed permissions for edit/bash/webfetch, `autoshare: false`, and both auto-update and model fetching disabled. It then runs `opencode run --model "eval-containers/$EVAL_MODEL" "$TASK"`. Dummy `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` are set to silence auth prompts.
 
+## Run-time downloads
+
+The image does not download anything while a task runs:
+
+- **ripgrep**: OpenCode's search tools need a system `rg` (otherwise it downloads one on first use). The image ships a
+  pinned, SHA-256-verified static build (`RIPGREP_VERSION`, musl, amd64 and arm64) at `/opt/agent/rg/rg`;
+  `install.sh` links it into `/usr/local/bin` only when the benchmark base image has no `rg`, so a benchmark-provided
+  one wins. Override the version only together with `RIPGREP_SHA256_AMD64` / `RIPGREP_SHA256_ARM64`.
+- **LSP servers**: `OPENCODE_DISABLE_LSP_DOWNLOAD=1` is always set, so no language server is downloaded. Without LSP
+  servers the agent does not receive compiler diagnostics after edits (a behaviour difference from stock OpenCode where
+  egress allows the download).
+
 ## Version
 
 Pinned to `1.4.3` via a single `ARG AGENT_VERSION` at image build time — it
