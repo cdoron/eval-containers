@@ -16,20 +16,26 @@ RUN npm install -g opencode-ai@${AGENT_VERSION}
 # GitHub on first use. Ship a pinned static build with the agent so runs do not depend on a
 # run-time download (it can fail or stall in sandboxes without egress, and it makes runs less
 # reproducible); link it only where the base has no rg.
-ARG TARGETARCH
-ARG RIPGREP_VERSION=14.1.1
+# Pinned static musl builds (ripgrep >= 16 publishes one for arm64 too), verified by SHA-256. Override
+# RIPGREP_VERSION only together with both digests. The architecture is detected inside the RUN: $TARGETARCH
+# is BuildKit-only and empty under classic Docker/buildah (see core/gosu), and must not default to amd64.
+ARG RIPGREP_VERSION=16.0.0
+ARG RIPGREP_SHA256_AMD64=54268ab4643c00a290a29b0086066d64b3f56236dd805ec64629a86f9bd29fd0
+ARG RIPGREP_SHA256_ARM64=374f1886be881e8e8683d7107278f7af1b6017fda75eb97de71f5783f42b0110
 RUN set -eu; \
-    case "${TARGETARCH:-amd64}" in \
-      amd64) rgt=x86_64-unknown-linux-musl ;; \
-      arm64) rgt=aarch64-unknown-linux-gnu ;; \
-      *) echo "unsupported TARGETARCH ${TARGETARCH}" >&2; exit 1 ;; \
+    arch="$(dpkg --print-architecture 2>/dev/null || uname -m)"; \
+    case "$arch" in \
+      amd64|x86_64)  rgt=x86_64-unknown-linux-musl;  rgsum="${RIPGREP_SHA256_AMD64}" ;; \
+      arm64|aarch64) rgt=aarch64-unknown-linux-musl; rgsum="${RIPGREP_SHA256_ARM64}" ;; \
+      *) echo "unsupported architecture: $arch" >&2; exit 1 ;; \
     esac; \
     mkdir -p /opt/agent/rg /tmp/rg; \
     curl -fsSL --retry 3 "https://github.com/BurntSushi/ripgrep/releases/download/${RIPGREP_VERSION}/ripgrep-${RIPGREP_VERSION}-${rgt}.tar.gz" -o /tmp/rg.tgz; \
+    echo "${rgsum}  /tmp/rg.tgz" | sha256sum -c -; \
     tar -xzf /tmp/rg.tgz -C /tmp/rg --strip-components=1; \
     install -m 0755 /tmp/rg/rg /opt/agent/rg/rg; \
     rm -rf /tmp/rg /tmp/rg.tgz; \
-    /opt/agent/rg/rg --version | head -1
+    /opt/agent/rg/rg --version >/dev/null
 RUN cat > /opt/agent/install.sh <<'I' && chmod +x /opt/agent/install.sh && echo "${AGENT_VERSION}" > /opt/agent/VERSION
 #!/bin/bash
 set -euo pipefail
@@ -63,16 +69,14 @@ fi
 # Opt-in (EVAL_OPENCODE_HEADLESS_HARDENING=1, set by run-agent for
 # terminal-bench-4.1 only): a headless run has no one to answer an "ask"
 # permission prompt, so a doom_loop (3x identical repeated tool call) would
-# block forever -- allow it outright. LSP servers auto-download on first touch
-# of a file type, and task sandboxes without general internet egress would hang
-# on that instead of failing fast -- disable it. Off by default so the other
-# benchmarks sharing this image keep opencode's stock behavior.
+# block forever -- allow it outright -- and log verbosely. Off by default so the
+# other benchmarks sharing this image keep opencode's stock behavior. (LSP
+# downloads are disabled unconditionally, see below.)
 permission_extra=""
 run_log_flags=""
 if [ "${EVAL_OPENCODE_HEADLESS_HARDENING:-}" = "1" ]; then
   permission_extra=',"doom_loop":"allow"'
   run_log_flags="--print-logs --log-level DEBUG"
-  export OPENCODE_DISABLE_LSP_DOWNLOAD=1
 fi
 cat > "$HOME/.config/opencode/opencode.json" <<CONF
 {"\$schema":"https://opencode.ai/config.json","model":"eval-containers/${EVAL_MODEL:-default}","small_model":"eval-containers/${EVAL_MODEL:-default}","disabled_providers":["anthropic","openai"],"provider":{"eval-containers":{"npm":"@ai-sdk/openai-compatible","name":"Eval Containers LiteLLM Proxy","options":{"baseURL":"${OPENAI_BASE_URL:-http://model:4000/v1}","apiKey":"${OPENAI_API_KEY:-sk-proxy}"${provider_options_extra}},"models":{"${EVAL_MODEL:-default}":{"name":"Eval Containers Proxy Model"}}}},"permission":{"edit":"allow","bash":"allow","webfetch":"allow","external_directory":"allow"${permission_extra}},"autoshare":false}
