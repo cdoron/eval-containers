@@ -188,6 +188,23 @@ The shared `EVAL_ADVISOR_MAX_CALLS` setting can cap a recurring schedule. A
 selected call is still followed by one forced executor turn, even when the
 configured interval would otherwise allow consecutive advisor calls.
 
+## Run-time downloads and the task prompt
+
+Same as the plain `opencode` agent, so a baseline-vs-advisor comparison is not confounded by the image:
+
+- **ripgrep**: OpenCode's search tools need a system `rg` (otherwise it downloads one on first use). The image ships a
+  pinned, SHA-256-verified static build (`RIPGREP_VERSION`, musl, amd64 and arm64) at `/opt/agent/rg/rg`;
+  `install.sh` links it into `/usr/local/bin` only when the benchmark base image has no `rg`. Override the version only
+  together with `RIPGREP_SHA256_AMD64` / `RIPGREP_SHA256_ARM64`.
+- **LSP servers**: `OPENCODE_DISABLE_LSP_DOWNLOAD=1` is always set (it used to be set only under
+  `EVAL_OPENCODE_HEADLESS_HARDENING=1`, i.e. terminal-bench), so no language server is downloaded and the agent does not
+  receive compiler diagnostics after edits.
+- **`--` before the task**: `opencode run ... -- "$TASK"`. A task prompt that starts with `-` (DeepSWE's
+  `ink-grid-box-layout` starts with "- Update ...") would otherwise be parsed as a flag, making OpenCode print usage and
+  exit 1 without running.
+
+Existing tags (`latest`, `rebaked`, ...) do not have these changes; build a new tag.
+
 ## Image tags
 
 Platform invocation changes the agent image, so run it from a new immutable
