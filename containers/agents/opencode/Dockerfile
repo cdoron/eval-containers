@@ -13,8 +13,9 @@ LABEL eval.agent.version="${AGENT_VERSION}"
 ENV EVAL_AGENT=opencode
 RUN npm install -g opencode-ai@${AGENT_VERSION}
 # ripgrep: opencode's search tools run a system `rg` and, with none on PATH, download one from
-# GitHub on first use. Task pods without internet cannot, and the agent was seen to stall around
-# its first searches. Ship a static build with the agent and link it only where the base has no rg.
+# GitHub on first use. Ship a pinned static build with the agent so runs do not depend on a
+# run-time download (it can fail or stall in sandboxes without egress, and it makes runs less
+# reproducible); link it only where the base has no rg.
 ARG TARGETARCH
 ARG RIPGREP_VERSION=14.1.1
 RUN set -eu; \
@@ -80,8 +81,9 @@ export OPENAI_API_KEY="${OPENAI_API_KEY:-sk-proxy}"
 export ANTHROPIC_API_KEY="${ANTHROPIC_API_KEY:-sk-proxy}"
 export OPENCODE_DISABLE_AUTOUPDATE=1
 export OPENCODE_DISABLE_MODELS_FETCH=1
-# No run-time downloads: LSP servers auto-download on first touch of a file type, which task pods
-# without internet egress cannot do. (Previously only set for terminal-bench via the opt-in above.)
+# No run-time downloads: LSP servers auto-download on first touch of a file type, which fails in
+# sandboxes without internet egress and, where egress exists, changes what the agent sees (LSP
+# diagnostics are appended to edit results). (Previously only set for terminal-bench via the opt-in above.)
 export OPENCODE_DISABLE_LSP_DOWNLOAD=1
 # `--` ends option parsing. DeepSWE's ink-grid-box-layout instruction starts
 # with "- Update ..."; without it opencode-ai 1.4.3 treats the task prose as a
