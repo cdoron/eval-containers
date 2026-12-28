@@ -32,9 +32,10 @@ fi
 # /usr/local/bin/run (single-container) or set by the orchestrator (compose/k8s).
 #
 # EVAL_OPENCODE_HEADLESS_HARDENING (1 = on) makes the opencode and
-# opencode-advisory run.sh allow doom_loop, skip LSP auto-download and log at
-# DEBUG. It defaults on only for terminal-bench-4.1, where those were confirmed
-# to prevent silent hangs; every other benchmark keeps opencode's stock behavior
+# opencode-advisory run.sh allow doom_loop and log at DEBUG. (LSP auto-download is
+# disabled unconditionally by both run.sh scripts, whatever this is set to.) It
+# defaults on only for terminal-bench-4.1, where this was confirmed to prevent
+# silent hangs; every other benchmark keeps opencode's stock behavior
 # unless it sets the var itself (an explicit 0 or 1 always wins). The benchmark
 # is read from BENCHMARK as well as EVAL_BENCHMARK: compose/oracle runs leave
 # EVAL_BENCHMARK at the value baked into the image (`tbench` here), and only
